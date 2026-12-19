@@ -27,3 +27,4 @@
 ## 安全提醒
 
 切勿将 `ADMIN` 密码、`ALERT_TO` 邮箱或导出的 `zerowarp-backup-*.json` 提交到 GitHub 仓库。
+![ZeroWARP CI](https://github.com/BaikalSky/ZeroWARP/actions/workflows/ci.yml/badge.svg)
