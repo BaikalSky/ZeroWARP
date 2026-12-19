@@ -1,0 +1,8 @@
+.dev.vars
+.wrangler/
+node_modules/
+zerowarp-backup-*.json
+warp-backup-*.json
+*.yaml
+*.log
+.DS_Store

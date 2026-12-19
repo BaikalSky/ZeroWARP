@@ -1,0 +1,71 @@
+name: ZeroWARP CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JS syntax
+        run: node --check _worker.js
+
+      - name: Install mihomo
+        run: |
+          VER=$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | grep -oE '"tag_name":\s*"[^"]+"' | cut -d'"' -f4)
+          echo "Testing with mihomo ${VER}"
+          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${VER}/mihomo-linux-amd64-${VER}.gz" -o mihomo.gz
+          gunzip -f mihomo.gz
+          chmod +x mihomo
+          ./mihomo -v
+
+      - name: Render subscription YAML & validate with mihomo -t
+        run: |
+          cat << 'EOF' > /tmp/test-render.mjs
+          import { writeFileSync } from 'node:fs';
+          import worker from './_worker.js';
+
+          const token = 'a'.repeat(48);
+          const kpWg = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+          const wgPriv = Buffer.from(await crypto.subtle.exportKey('pkcs8', kpWg.privateKey)).subarray(-32).toString('base64');
+          const wgPeer = Buffer.from(await crypto.subtle.exportKey('raw', kpWg.publicKey)).toString('base64');
+
+          const kpMq = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+          const mqPriv = Buffer.from(await crypto.subtle.exportKey('pkcs8', kpMq.privateKey)).toString('base64');
+          const mqPeer = Buffer.from(await crypto.subtle.exportKey('spki', kpMq.publicKey)).toString('base64');
+
+          const store = new Map([
+            ['auth:subToken', token],
+            ['warp:wg:v2', JSON.stringify({ deviceId: '12345678-test', privateKey: wgPriv, peerPublicKey: wgPeer, ipv4: '172.16.0.2', ipv6: '2606:4700:110::2', reserved: [1, 2, 3], updatedAt: new Date().toISOString() })],
+            ['warp:masque:v2', JSON.stringify({ deviceId: '87654321-test', privateKey: mqPriv, peerPublicKey: mqPeer, ipv4: '172.16.0.2', ipv6: '2606:4700:110::2', updatedAt: new Date().toISOString() })],
+            ['cfg:settings:v2', JSON.stringify({ wgCount: 16, masqueCount: 8, protos: ['awg', 'h2', 'h3'], awgMode: 'balanced', rulesMode: 'minimal', enableIpv6: true, autoRotate: true, seedEpoch: 1 })],
+          ]);
+
+          const env = {
+            ADMIN: 'StrongPass_CI_123456',
+            KV: {
+              async get(k, type) { const v = store.get(k) ?? null; return v && type === 'json' ? JSON.parse(v) : v; },
+              async put(k, v) { store.set(k, v); },
+              async delete(k) { store.delete(k); },
+            },
+          };
+          const ctx = { waitUntil() {} };
+
+          for (const [name, qs] of [['balanced', ''], ['off', '&awg=off'], ['strong', '&awg=strong']]) {
+            const res = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}${qs}`), env, ctx);
+            if (res.status !== 200) throw new Error(`${name} returned HTTP ${res.status}`);
+            writeFileSync(`/tmp/zw-${name}.yaml`, await res.text());
+          }
+          EOF
+          node --input-type=module /tmp/test-render.mjs
+          ./mihomo -t -f /tmp/zw-balanced.yaml
+          ./mihomo -t -f /tmp/zw-off.yaml
+          ./mihomo -t -f /tmp/zw-strong.yaml
