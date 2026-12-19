@@ -29,10 +29,12 @@ jobs:
           chmod +x mihomo
           ./mihomo -v
 
-      - name: Render subscription YAML & validate with mihomo -t
+      - name: Run unit checks, render YAML & validate with mihomo -t
         run: |
           mkdir -p /tmp/mihomo
           cat << 'EOF' > ./.ci-test-render.mjs
+          import assert from 'node:assert/strict';
+          import vm from 'node:vm';
           import { writeFileSync } from 'node:fs';
           import worker from './_worker.js';
 
@@ -49,7 +51,7 @@ jobs:
             ['auth:subToken', token],
             ['warp:wg:v2', JSON.stringify({ deviceId: '12345678-test', privateKey: wgPriv, peerPublicKey: wgPeer, ipv4: '172.16.0.2', ipv6: '2606:4700:110::2', reserved: [1, 2, 3], updatedAt: new Date().toISOString() })],
             ['warp:masque:v2', JSON.stringify({ deviceId: '87654321-test', privateKey: mqPriv, peerPublicKey: mqPeer, ipv4: '172.16.0.2', ipv6: '2606:4700:110::2', updatedAt: new Date().toISOString() })],
-            ['cfg:settings:v2', JSON.stringify({ wgCount: 16, masqueCount: 8, protos: ['awg', 'h2', 'h3'], awgMode: 'balanced', rulesMode: 'minimal', enableIpv6: true, autoRotate: true, seedEpoch: 1 })],
+            ['cfg:settings:v2', JSON.stringify({ wgCount: 16, masqueCount: 8, protos: ['awg', 'h2', 'h3'], awgMode: 'balanced', rulesMode: 'cn', adBlock: true, enableIpv6: true, autoRotate: true, seedEpoch: 1 })],
           ]);
 
           const env = {
@@ -62,11 +64,89 @@ jobs:
           };
           const ctx = { waitUntil() {} };
 
-          for (const [name, qs] of [['balanced', ''], ['off', '&awg=off'], ['strong', '&awg=strong']]) {
+          function checkInlineScript(html, label) {
+            const m = html.match(/<script>([\s\S]*?)<\/script>/);
+            assert.ok(m, `${label} missing inline <script>`);
+            new vm.Script(m[1], { filename: `${label}.inline.js` });
+          }
+
+          // 1. 前台小游戏与默认 /admin 语法校验
+          const gameRes = await worker.fetch(new Request('https://ci.example.com/'), env, ctx);
+          assert.equal(gameRes.status, 200);
+          const gameHtml = await gameRes.text();
+          assert.ok(gameHtml.includes('PacketPulse'));
+          assert.ok(!gameHtml.includes(token));
+          assert.ok(!gameHtml.includes(wgPriv));
+          checkInlineScript(gameHtml, 'game');
+
+          const adminRes = await worker.fetch(new Request('https://ci.example.com/admin'), env, ctx);
+          assert.equal(adminRes.status, 200);
+          const adminHtml = await adminRes.text();
+          assert.ok(adminHtml.includes('ZeroWARP'));
+          checkInlineScript(adminHtml, 'admin');
+
+          // 2. 自定义 ADMIN_PATH 隐藏性校验
+          const secretEnv = { ...env, ADMIN_PATH: '/secret-ops-99' };
+          const sgRes = await worker.fetch(new Request('https://ci.example.com/'), secretEnv, ctx);
+          const sgHtml = await sgRes.text();
+          assert.ok(!sgHtml.includes('/secret-ops-99'));
+          assert.ok(!sgHtml.includes("'/admin'"));
+          assert.equal((await worker.fetch(new Request('https://ci.example.com/admin'), secretEnv, ctx)).status, 404);
+          assert.equal((await worker.fetch(new Request('https://ci.example.com/secret-ops-99'), secretEnv, ctx)).status, 200);
+
+          // 3. /health 校验
+          const hRes = await worker.fetch(new Request('https://ci.example.com/health'), env, ctx);
+          assert.equal(hRes.status, 200);
+          const hJson = await hRes.json();
+          assert.equal(hJson.ok, true);
+          assert.equal(hJson.app, 'ZeroWARP');
+          assert.equal(hJson.version, '1.6.1');
+          assert.equal(hJson.wgReady, true);
+          assert.equal(hJson.masqueReady, true);
+
+          // 4. cn + adBlock 默认输出、&ads=0、ETag / 304 与 HEAD 校验
+          const subCnRes = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}`), env, ctx);
+          assert.equal(subCnRes.status, 200);
+          assert.equal(subCnRes.headers.get('profile-title'), 'ZeroWARP');
+          const etag = subCnRes.headers.get('etag');
+          assert.ok(etag && etag.startsWith('"zw-'));
+          const subCnYaml = await subCnRes.text();
+          assert.ok(subCnYaml.includes('name: "🛡️ 广告拦截"'));
+          assert.ok(subCnYaml.includes('GEOSITE,category-ads-all,🛡️ 广告拦截'));
+          assert.ok(subCnYaml.includes('max-failed-times: 3'));
+          assert.ok(subCnYaml.includes('network: quic'));
+          assert.ok(subCnYaml.includes('respect-rules: true'));
+          assert.ok(subCnYaml.includes('https://1.1.1.1/dns-query'));
+
+          const res304 = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}`, { headers: { 'If-None-Match': etag } }), env, ctx);
+          assert.equal(res304.status, 304);
+
+          const resHead = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}`, { method: 'HEAD' }), env, ctx);
+          assert.equal(resHead.status, 200);
+          assert.equal(resHead.headers.get('profile-title'), 'ZeroWARP');
+
+          const subNoAds = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&ads=0`), env, ctx)).text();
+          assert.ok(!subNoAds.includes('GEOSITE,category-ads-all'));
+
+          // 5. Bearer 防爆破锁定 + IPv6 /64 归并校验
+          for (let i = 0; i < 5; i++) {
+            const r = await worker.fetch(new Request('https://ci.example.com/api/status', {
+              headers: { Authorization: 'Bearer wrong-pass', 'CF-Connecting-IP': '2001:db8:1:2::1' },
+            }), env, ctx);
+            assert.equal(r.status, 401);
+          }
+          const lockedRes = await worker.fetch(new Request('https://ci.example.com/api/status', {
+            headers: { Authorization: 'Bearer wrong-pass', 'CF-Connecting-IP': '2001:db8:1:2::99' },
+          }), env, ctx);
+          assert.equal(lockedRes.status, 429);
+
+          // 6. 渲染 3 种模式 minimal YAML 供 mihomo -t 真机校验
+          for (const [name, qs] of [['balanced', '&rules=minimal'], ['off', '&rules=minimal&awg=off'], ['strong', '&rules=minimal&awg=strong']]) {
             const res = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}${qs}`), env, ctx);
-            if (res.status !== 200) throw new Error(`${name} returned HTTP ${res.status}`);
+            assert.equal(res.status, 200);
             writeFileSync(`/tmp/zw-${name}.yaml`, await res.text());
           }
+          console.log('All unit & security assertions passed!');
           EOF
           node ./.ci-test-render.mjs
           rm -f ./.ci-test-render.mjs

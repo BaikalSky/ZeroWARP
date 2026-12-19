@@ -5,14 +5,16 @@ compatibility_date = "2024-09-01"
 [triggers]
 crons = ["0 20 * * *"]
 
-# 以下绑定在 Cloudflare 控制台配置（不要把密钥明文提交到仓库）：
+# 以下绑定与敏感变量请在 Cloudflare 控制台配置（切勿明文提交到仓库）：
 # [[kv_namespaces]]
 # binding = "KV"
 # id = "YOUR_KV_NAMESPACE_ID"
 #
 # Secrets / Env Vars:
-#   ADMIN      -> 后台强密码 (>= 8 位)
-#   ALERT_FROM -> zerowarp@yourdomain.com
-#   ALERT_TO   -> your-verified-email@example.com
-# Send Email Binding:
+#   ADMIN      -> 后台强密码 (>= 8 位，必填)
+#   ADMIN_PATH -> 自定义后台路径（可选，默认 /admin，例如 /my-ops-9f2a）
+#   ALERT_FROM -> 发件地址（可选，例如 zerowarp@yourdomain.com）
+#   ALERT_TO   -> 已验证收件邮箱（可选，例如 you@example.com）
+#
+# Send Email Binding（可选）：
 #   EMAIL
