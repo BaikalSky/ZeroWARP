@@ -18,7 +18,7 @@
  */
 
 const APP_NAME = 'ZeroWARP';
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.7.0';
 const DEFAULT_ADMIN_PATH = '/admin';
 
 const REG_ENDPOINTS = [
@@ -1475,53 +1475,52 @@ function textResp(body, status = 200) {
 function jsonResp(obj, status = 200, extraHeaders = {}) {
     return new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...SEC_HEADERS, ...extraHeaders } });
 }
-
 /* ============================================================================
- *  前台公开页面：PacketPulse · 路由脉冲（零 KV 读取 · 深度融合统一内核）
+ *  前台公开页面：PacketPulse · 路由脉冲 v1.7.0（零门槛双难度 · 深度共享核心）
  * ============================================================================ */
 
 function buildGameHtml(publicSeed, isCustomAdminPath) {
-    const sharedEngineSrc = [
-        fnv1a32.toString(),
-        mulberry32.toString(),
-        randInt.toString(),
-        shuffle.toString(),
-        pickStratifiedWgSlots.toString(),
-        pickStratifiedMasqueSlots.toString(),
-        computeAwgParams.toString(),
-        buildRuleSet.toString(),
-        matchIpv4Cidr.toString(),
-        classifyPacket.toString(),
-    ].join('\n');
+  const sharedEngineSrc = [
+    fnv1a32.toString(),
+    mulberry32.toString(),
+    randInt.toString(),
+    shuffle.toString(),
+    pickStratifiedWgSlots.toString(),
+    pickStratifiedMasqueSlots.toString(),
+    computeAwgParams.toString(),
+    buildRuleSet.toString(),
+    ...(typeof matchIpv4Cidr === 'function' ? [matchIpv4Cidr.toString()] : []),
+    classifyPacket.toString(),
+  ].join('\n');
 
-    const publicCfgJson = JSON.stringify({
-        seed: publicSeed,
-        today: new Date().toISOString().slice(0, 10),
-        version: APP_VERSION,
-        wgCidrs: WG_CIDRS,
-        wgPrio: WG_PORTS_PRIORITY,
-        wgSec: WG_PORTS_SECONDARY,
-        mqIps: MASQUE_IPS,
-        mqPrio: MASQUE_PORTS_PRIORITY,
-        mqSec: MASQUE_PORTS_SECONDARY,
-    });
+  const publicCfgJson = JSON.stringify({
+    seed: publicSeed,
+    today: new Date().toISOString().slice(0, 10),
+    version: APP_VERSION,
+    wgCidrs: WG_CIDRS,
+    wgPrio: WG_PORTS_PRIORITY,
+    wgSec: WG_PORTS_SECONDARY,
+    mqIps: MASQUE_IPS,
+    mqPrio: MASQUE_PORTS_PRIORITY,
+    mqSec: MASQUE_PORTS_SECONDARY,
+  });
 
-    const defaultHintScript = isCustomAdminPath ? '' : `
-    (function(){
-      var clicks = 0, clickT = null;
-      $('verDot').addEventListener('click', function(){
-        clicks += 1; clearTimeout(clickT); clickT = setTimeout(function(){ clicks = 0; }, 900);
-        if (clicks >= 3) window.location.href = '/admin';
-         });
-      document.addEventListener('keydown', function(e){
-        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
-          e.preventDefault();
-          window.location.href = '/admin';
-        }
-      });
-    })();`;
+  const defaultHintScript = isCustomAdminPath ? '' : `
+(function(){
+  var clicks = 0, clickT = null;
+  $('verDot').addEventListener('click', function(){
+    clicks += 1; clearTimeout(clickT); clickT = setTimeout(function(){ clicks = 0; }, 900);
+    if (clicks >= 3) window.location.href = '/admin';
+  });
+  document.addEventListener('keydown', function(e){
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+      e.preventDefault();
+      window.location.href = '/admin';
+    }
+  });
+})();`;
 
-    return `<!doctype html>
+  return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -1534,9 +1533,9 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   html,body{margin:0;min-height:100%;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC",sans-serif;color:var(--text);background:radial-gradient(960px 540px at 14% -12%,rgba(56,189,248,0.15),transparent 60%),radial-gradient(800px 460px at 88% 0%,rgba(192,132,252,0.12),transparent 55%),var(--bg);transition:box-shadow .3s}
-  body.overdrive{box-shadow:inset 0 0 90px rgba(192,132,252,0.22)}
-  .wrap{max-width:1080px;margin:0 auto;padding:16px 14px 34px}
-  .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+  body.overdrive{box-shadow:inset 0 0 90px rgba(192,132,252,0.24)}
+  .wrap{max-width:1060px;margin:0 auto;padding:16px 14px 34px}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
   .brand{display:flex;align-items:center;gap:12px}
   .logo{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,var(--cyan),var(--purple));color:#04111d;box-shadow:0 8px 24px rgba(56,189,248,0.32)}
   .title{font-size:20px;font-weight:800;letter-spacing:-0.02em;margin:0}
@@ -1544,35 +1543,43 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
   .top-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .pill{font-family:ui-monospace,monospace;font-size:11px;padding:4px 10px;border-radius:999px;background:rgba(13,20,38,0.88);border:1px solid var(--line);color:var(--muted)}
   .pill strong{color:var(--cyan)}
-  .mode-bar{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
-  .mode-btn{flex:1;min-width:108px;padding:8px 10px;font-size:12px;font-weight:700;border-radius:10px;background:rgba(13,20,38,0.8);color:var(--muted);border:1px solid var(--line);cursor:pointer;transition:all .15s}
-  .mode-btn.active{background:linear-gradient(135deg,rgba(56,189,248,0.22),rgba(129,140,248,0.22));color:#e0f2fe;border-color:rgba(56,189,248,0.55)}
+  .bar-row{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
+  .seg{display:flex;gap:5px;flex:1;min-width:220px}
+  .seg.narrow{flex:0 0 auto;min-width:auto}
+  .seg-btn{flex:1;padding:8px 10px;font-size:12px;font-weight:700;border-radius:10px;background:rgba(13,20,38,0.82);color:var(--muted);border:1px solid var(--line);cursor:pointer;transition:all .15s;white-space:nowrap}
+  .seg-btn.active{background:linear-gradient(135deg,rgba(56,189,248,0.22),rgba(129,140,248,0.22));color:#e0f2fe;border-color:rgba(56,189,248,0.55)}
+  .seg-btn.hard.active{background:linear-gradient(135deg,rgba(245,158,11,0.22),rgba(244,63,94,0.22));color:#fde68a;border-color:rgba(245,158,11,0.55)}
   .grid{display:grid;grid-template-columns:1.6fr 1fr;gap:14px;align-items:start}
   .panel{background:linear-gradient(180deg,rgba(20,30,52,0.74),rgba(13,20,38,0.92));border:1px solid var(--line);border-radius:16px;padding:14px;box-shadow:0 16px 40px rgba(0,0,0,0.35)}
   .hud{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin-bottom:8px}
   .kpi{background:rgba(5,8,18,0.62);border:1px solid var(--line);border-radius:10px;padding:7px 5px;text-align:center}
-  .kpi .k{font-size:10px;color:var(--dim);letter-spacing:0.04em}
+  .kpi .k{font-size:10px;color:var(--dim)}
   .kpi .v{font-family:ui-monospace,monospace;font-size:16px;font-weight:700;margin-top:1px}
   .fever-wrap{height:5px;border-radius:99px;background:rgba(148,163,184,0.14);overflow:hidden;margin-bottom:10px}
   .fever-fill{height:100%;width:0%;background:linear-gradient(90deg,var(--cyan),var(--indigo),var(--purple));transition:width .16s ease}
   .stage-box{position:relative;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#060a16;margin-bottom:10px;touch-action:none}
   canvas{display:block;width:100%;height:350px}
-  .wave-banner{position:absolute;top:10px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;font-family:ui-monospace,monospace;font-size:11px;font-weight:700;letter-spacing:0.06em;pointer-events:none;background:rgba(245,158,11,0.2);border:1px solid rgba(245,158,11,0.55);color:#fde68a}
-  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px;text-align:center;background:rgba(5,8,18,0.82);backdrop-filter:blur(5px)}
+  .wave-banner{position:absolute;top:10px;left:50%;transform:translateX(-50%);padding:4px 12px;border-radius:999px;font-size:11px;font-weight:700;pointer-events:none;background:rgba(245,158,11,0.24);border:1px solid rgba(245,158,11,0.6);color:#fde68a}
+  .overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:22px;text-align:center;background:rgba(5,8,18,0.84);backdrop-filter:blur(5px)}
   .overlay h2{margin:0 0 8px;font-size:23px;background:linear-gradient(90deg,var(--cyan),var(--purple));-webkit-background-clip:text;background-clip:text;color:transparent}
-  .overlay p{margin:0 0 12px;font-size:13px;color:var(--muted);max-width:410px;line-height:1.6}
-  .ov-stats{font-family:ui-monospace,monospace;font-size:12px;color:#cbd5e1;background:rgba(13,20,38,0.8);border:1px solid var(--line);border-radius:10px;padding:9px 14px;margin-bottom:14px;white-space:pre-line;line-height:1.65;max-width:390px;width:100%}
+  .overlay p{margin:0 0 12px;font-size:13px;color:var(--muted);max-width:420px;line-height:1.65}
+  .guide-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-bottom:14px;font-size:12px}
+  .g-chip{padding:4px 10px;border-radius:999px;border:1px solid var(--line);background:rgba(13,20,38,0.85)}
+  .ov-stats{font-family:ui-monospace,monospace;font-size:12px;color:#cbd5e1;background:rgba(13,20,38,0.85);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:14px;white-space:pre-line;line-height:1.65;max-width:390px;width:100%}
   .ov-btns{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
-  .controls{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:7px}
-  button{border:0;border-radius:11px;padding:11px 8px;font-size:12px;font-weight:700;cursor:pointer;transition:transform .08s,filter .15s;color:#05131f}
-  button:hover:not(:disabled){filter:brightness(1.1)} button:active:not(:disabled){transform:translateY(1px)} button:disabled{opacity:0.4;cursor:not-allowed}
-  .btn-start{background:linear-gradient(135deg,var(--cyan),#0ea5e9);padding:11px 24px;font-size:13px}
+  .controls{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px}
+  button{border:0;border-radius:12px;padding:12px 8px;font-size:13px;font-weight:700;cursor:pointer;transition:transform .08s,filter .15s,box-shadow .2s;color:#05131f}
+  button:hover:not(:disabled){filter:brightness(1.1)} button:active:not(:disabled){transform:translateY(1px)} button:disabled{opacity:0.35;cursor:not-allowed}
+  button .subk{display:block;font-size:10px;font-weight:500;opacity:0.8;margin-top:2px}
+  .btn-start{background:linear-gradient(135deg,var(--cyan),#0ea5e9);padding:12px 28px;font-size:14px}
   .btn-sec{background:rgba(51,65,85,0.75);color:var(--text);border:1px solid var(--line);padding:11px 16px;font-size:13px}
   .btn-icon{background:rgba(13,20,38,0.85);color:var(--text);border:1px solid var(--line);padding:5px 10px;border-radius:999px;font-size:12px}
-  .btn-direct{background:rgba(34,197,94,0.16);color:#86efac;border:1px solid rgba(34,197,94,0.42)}
-  .btn-warp{background:rgba(56,189,248,0.16);color:#7dd3fc;border:1px solid rgba(56,189,248,0.42)}
-  .btn-reject{background:rgba(244,63,94,0.16);color:#fda4af;border:1px solid rgba(244,63,94,0.42)}
-  .btn-shield{background:rgba(245,158,11,0.16);color:#fcd34d;border:1px solid rgba(245,158,11,0.42)}
+  .btn-direct{background:rgba(34,197,94,0.16);color:#86efac;border:1.5px solid rgba(34,197,94,0.45)}
+  .btn-warp{background:rgba(56,189,248,0.16);color:#7dd3fc;border:1.5px solid rgba(56,189,248,0.45)}
+  .btn-reject{background:rgba(244,63,94,0.16);color:#fda4af;border:1.5px solid rgba(244,63,94,0.45)}
+  .btn-shield{background:rgba(245,158,11,0.16);color:#fcd34d;border:1.5px solid rgba(245,158,11,0.45)}
+  @keyframes pulseHint{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(255,255,255,0.45)}50%{transform:scale(1.04);box-shadow:0 0 0 7px rgba(255,255,255,0)}}
+  button.guide{animation:pulseHint 0.9s infinite;filter:brightness(1.28)}
   .feed{font-family:ui-monospace,monospace;font-size:12px;margin-top:9px;padding:8px 11px;border-radius:10px;background:rgba(5,8,18,0.58);border:1px solid var(--line);min-height:36px;color:var(--muted)}
   .side-title{font-size:12px;font-weight:700;margin:0 0 7px;display:flex;align-items:center;justify-content:space-between;color:var(--text)}
   .rule-list{list-style:none;padding:0;margin:0 0 12px;display:flex;flex-direction:column;gap:4px}
@@ -1590,7 +1597,7 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
   .engine-tag{font-family:ui-monospace,monospace;font-size:10px;color:var(--dim);padding:6px 8px;border-radius:8px;background:rgba(5,8,18,0.5);border:1px dashed var(--line)}
   .footer{margin-top:14px;text-align:center;font-size:11px;color:var(--dim);user-select:none}
   .hide{display:none!important}
-  @media (max-width:860px){.grid{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}canvas{height:300px}.hud{grid-template-columns:repeat(3,1fr)}.ach-grid{grid-template-columns:repeat(4,1fr)}}
+  @media (max-width:860px){.grid{grid-template-columns:1fr}.controls{grid-template-columns:1fr 1fr}canvas{height:300px}.hud{grid-template-columns:repeat(3,1fr)}}
 </style>
 </head>
 <body>
@@ -1600,7 +1607,7 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
       <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
       <div>
         <h1 class="title">PacketPulse · 路由脉冲</h1>
-        <div class="sub">极客向网络分流反应街机 · 支持键盘 / 触控滑屏 / 每日同种子 PK</div>
+        <div class="sub">看图标就能秒上手 · 也可切换「硬核模式」挑战真实网段</div>
       </div>
     </div>
     <div class="top-right">
@@ -1611,64 +1618,76 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
 
   <div class="grid">
     <section class="panel">
-      <div class="mode-bar">
-        <button id="modeArcade" class="mode-btn active" onclick="setMode('arcade')">⚡ 街机无尽</button>
-        <button id="modeRush" class="mode-btn" onclick="setMode('rush')">⏱️ 60秒竞速</button>
-        <button id="modeDaily" class="mode-btn" onclick="setMode('daily')">🧩 每日挑战 (25包)</button>
+      <div class="bar-row">
+        <div class="seg">
+          <button id="modeArcade" class="seg-btn active" onclick="setMode('arcade')">⚡ 街机闯关</button>
+          <button id="modeRush" class="seg-btn" onclick="setMode('rush')">⏱️ 60秒竞速</button>
+          <button id="modeDaily" class="seg-btn" onclick="setMode('daily')">🧩 每日挑战</button>
+        </div>
+        <div class="seg narrow">
+          <button id="diffEasy" class="seg-btn active" onclick="setDiff('easy')">🐣 轻松图标</button>
+          <button id="diffHard" class="seg-btn hard" onclick="setDiff('hard')">🧠 硬核 ×1.5</button>
+        </div>
       </div>
 
       <div class="hud">
         <div class="kpi"><div class="k">得分</div><div class="v" id="hScore" style="color:var(--cyan)">0</div></div>
         <div class="kpi"><div class="k">最高</div><div class="v" id="hBest">0</div></div>
         <div class="kpi"><div class="k">连击</div><div class="v" id="hCombo" style="color:var(--green)">0</div></div>
-        <div class="kpi"><div class="k">脉冲盾</div><div class="v" id="hShield" style="color:var(--amber)">0</div></div>
-        <div class="kpi"><div class="k" id="kLives">生命</div><div class="v" id="hLives" style="color:var(--rose)">♥♥♥</div></div>
+        <div class="kpi"><div class="k">干扰盾</div><div class="v" id="hShield" style="color:var(--amber)">0</div></div>
+        <div class="kpi"><div class="k" id="kLives">生命</div><div class="v" id="hLives" style="color:var(--rose)">♥♥♥♥</div></div>
       </div>
       <div class="fever-wrap"><div id="feverBar" class="fever-fill"></div></div>
 
       <div class="stage-box" id="stageBox">
         <canvas id="cv" width="620" height="350"></canvas>
-        <div id="waveBanner" class="wave-banner hide">WAVE ALERT</div>
+        <div id="waveBanner" class="wave-banner hide">干扰波来袭！</div>
         <div id="overlay" class="overlay">
-          <h2 id="ovTitle">PacketPulse 协议就绪</h2>
-          <p id="ovDesc">按出口规则极速分流数据包：<br><strong>[A/1/←] DIRECT</strong> 内网&amp;国内 · <strong>[S/2/↓] TUNNEL</strong> 国际 · <strong>[D/3/→] BLOCK</strong> 广告追踪<br>橙色探测波按 <strong>[Space / 上滑]</strong> 释放脉冲干扰盾偏转！连击 10 进入 <strong>OVERDRIVE ×2</strong></p>
+          <h2 id="ovTitle">3 秒就能玩会的小游戏</h2>
+          <p id="ovDesc">把掉下来的信号卡片送进对应颜色的出口就好：</p>
+          <div class="guide-row">
+            <span class="g-chip" style="border-color:rgba(34,197,94,0.45);color:#86efac">🏠🇨🇳 家里/国内 → 绿</span>
+            <span class="g-chip" style="border-color:rgba(56,189,248,0.45);color:#7dd3fc">🌍 海外网站 → 蓝</span>
+            <span class="g-chip" style="border-color:rgba(244,63,94,0.45);color:#fda4af">🚫 弹窗广告 → 红</span>
+            <span class="g-chip" style="border-color:rgba(245,158,11,0.45);color:#fcd34d">⚡ 干扰波 → 黄盾</span>
+          </div>
           <div id="ovStats" class="ov-stats hide"></div>
           <div class="ov-btns">
-            <button id="ovBtn" class="btn-start" onclick="startGame()">开始挑战</button>
-            <button id="shareBtn" class="btn-sec hide" onclick="copyShare()">复制 Emoji 战绩</button>
+            <button id="ovBtn" class="btn-start" onclick="startGame()">开始游戏</button>
+            <button id="shareBtn" class="btn-sec hide" onclick="copyShare()">复制战绩卡片</button>
           </div>
         </div>
       </div>
 
       <div class="controls">
-        <button id="bDirect" class="btn-direct" onclick="fireGate('DIRECT')" disabled>[A/←] DIRECT 直连</button>
-        <button id="bWarp" class="btn-warp" onclick="fireGate('WARP')" disabled>[S/↓] TUNNEL 隧道</button>
-        <button id="bReject" class="btn-reject" onclick="fireGate('REJECT')" disabled>[D/→] BLOCK 拦截</button>
-        <button id="bShield" class="btn-shield" onclick="fireShield()" disabled>[Space] 脉冲盾</button>
+        <button id="bDirect" class="btn-direct" onclick="fireGate('DIRECT')" disabled>🏠 放行回家<span class="subk">家里/国内 · A/←</span></button>
+        <button id="bWarp" class="btn-warp" onclick="fireGate('WARP')" disabled>🚀 走快隧道<span class="subk">海外网站 · S/↓</span></button>
+        <button id="bReject" class="btn-reject" onclick="fireGate('REJECT')" disabled>🗑️ 丢掉广告<span class="subk">广告追踪 · D/→</span></button>
+        <button id="bShield" class="btn-shield" onclick="fireShield()" disabled>🛡️ 开盾弹飞<span class="subk">干扰波 · Space</span></button>
       </div>
 
-      <div id="feed" class="feed">选择模式后点击开始 · 手机端支持在画布上左/下/右/上滑动</div>
+      <div id="feed" class="feed">前 4 题有发光按钮提示，手机上也可以直接在画布上左 / 下 / 右 / 上滑动</div>
     </section>
 
     <aside class="panel">
-      <div class="side-title"><span>动态规则栈</span><span id="stagePill" class="pill">Stage 1</span></div>
+      <div class="side-title"><span>底层真实分流规则</span><span id="stagePill" class="pill">Stage 1</span></div>
       <ul id="ruleList" class="rule-list"></ul>
 
       <div class="side-title"><span>活跃隧道节点池</span><span class="pill" id="awgPill">SHIELD -</span></div>
       <div id="nodeGrid" class="node-grid"></div>
 
-      <div class="side-title"><span>本地成就</span><span class="pill" id="achCount">0/8</span></div>
+      <div class="side-title"><span>成就徽章</span><span class="pill" id="achCount">0/8</span></div>
       <div id="achGrid" class="ach-grid"></div>
 
       <div id="engineTag" class="engine-tag">Kernel Sync: ready</div>
     </aside>
   </div>
 
-  <div class="footer">PacketPulse Arcade <span id="verDot">v${APP_VERSION}</span> · Zero External Assets · Edge Canvas Engine</div>
+  <div class="footer">PacketPulse <span id="verDot">v${APP_VERSION}</span> · Zero External Assets · Real Routing Kernel Inside</div>
 </div>
 
 <script>
-// ===== 与 Worker 后端共享的 9 个核心纯函数（单一真相源） =====
+// ===== 与 Worker 后端共享的纯函数（单一真相源） =====
 ${sharedEngineSrc}
 
 var PUB = ${publicCfgJson};
@@ -1676,72 +1695,38 @@ var $ = function(id){ return document.getElementById(id); };
 var cv = $('cv'), ctx = cv.getContext('2d');
 
 var PKT_DICT = {
-lanNames: ['nas', 'router', 'printer', 'homekit', 'pve', 'openwrt', 'jellyfin', 'ha'],
-cnSub: ['www', 'api', 'cdn', 'img', 'm', 'live', 'pay', 'static', 'auth', 'v2'],
-cnDom: ['bilibili.com', 'taobao.com', 'jd.com', 'qq.com', 'baidu.com', 'zhihu.com', 'douyin.com', 'weibo.com', '163.com', 'aliyun.com', 'mi.com', 'meituan.com', 'xiaohongshu.com', 'pinduoduo.com', 'ctrip.com', 'tsinghua.edu.cn', 'gov.cn'],
-cnDns: ['223.5.5.5', '223.6.6.6', '119.29.29.29', '114.114.114.114', '180.76.76.76', '1.2.4.8'],
-fgSub: ['api', 'cdn', 'docs', 'raw', 'cloud', 'dev', 'app', 'edge', 'media', 'sso'],
-fgDom: ['github.com', 'openai.com', 'anthropic.com', 'google.com', 'youtube.com', 'wikipedia.org', 'x.com', 'reddit.com', 'discord.com', 'telegram.org', 'netflix.com', 'spotify.com', 'cloudflare.com', 'npmjs.org', 'docker.com', 'huggingface.co', 'stackoverflow.com'],
-fgDns: ['1.1.1.1', '1.0.0.1', '8.8.8.8', '8.8.4.4', '9.9.9.9'],
-adSub: ['ads', 'track', 'pixel', 'metrics', 'telemetry', 'beacon', 'pagead', 'stat', 'log'],
-adDom: ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adservice.google.com', 'taboola.com', 'criteo.com', 'applovin.com', 'amazon-adsystem.com', 'adnxs.com', 'pubmatic.com', 'umeng.com'],
-ports: ['80', '443', '8443', '22', '53', '7890', '8080']
+  lan: [
+    ['客厅路由器', '192.168.1.1'],
+    ['书房 NAS 网盘', '192.168.31.20'],
+    ['家里打印机', '192.168.0.88'],
+    ['智能家居中枢', '10.0.0.12'],
+    ['局域网虚拟机', '172.16.8.15'],
+    ['异地组网设备', '100.64.0.9'],
+    ['本机本地服务', '127.0.0.1:7890'],
+    ['路由器后台', 'router.local']
+  ],
+  cn: [
+    ['B站视频', 'bilibili.com'], ['淘宝购物', 'taobao.com'], ['京东商城', 'jd.com'],
+    ['微信消息', 'weixin.qq.com'], ['百度搜索', 'baidu.com'], ['知乎问答', 'zhihu.com'],
+    ['抖音视频', 'douyin.com'], ['微博热搜', 'weibo.com'], ['阿里云盘', 'aliyun.com'],
+    ['美团外卖', 'meituan.com'], ['小红书', 'xiaohongshu.com'], ['拼多多', 'pinduoduo.com']
+  ],
+  cnDns: ['223.5.5.5', '223.6.6.6', '119.29.29.29', '114.114.114.114'],
+  fg: [
+    ['GitHub 代码', 'github.com'], ['ChatGPT 助手', 'openai.com'], ['YouTube 视频', 'youtube.com'],
+    ['Google 搜索', 'google.com'], ['X 动态', 'x.com'], ['Reddit 社区', 'reddit.com'],
+    ['Discord 语音', 'discord.com'], ['维基百科', 'wikipedia.org'], ['Netflix 剧集', 'netflix.com'],
+    ['Spotify 音乐', 'spotify.com'], ['Docker 镜像', 'docker.com']
+  ],
+  fgDns: ['1.1.1.1', '8.8.8.8', '9.9.9.9'],
+  ad: [
+    ['弹窗推广', 'doubleclick.net'], ['追踪信标', 'googlesyndication.com'],
+    ['广告联盟', 'googleadservices.com'], ['统计脚本', 'adservice.google.com'],
+    ['信息流广告', 'taboola.com'], ['横幅广告', 'criteo.com'], ['行为埋点', 'umeng.com']
+  ],
+  sub: ['www', 'api', 'cdn', 'm', 'img', 'app', 'live', 'edge'],
+  adSub: ['ads', 'track', 'pixel', 'beacon', 'stat', 'log']
 };
-var recentHosts = [];
-
-function hex4(rng){
-var s = randInt(0, 65535, rng).toString(16);
-while (s.length < 4) s = '0' + s;
-return s;
-}
-
-function genDynamicPacket(allowedKinds, rng){
-for (var attempt = 0; attempt < 8; attempt++) {
-  var kind = allowedKinds[randInt(0, allowedKinds.length - 1, rng)];
-  var pkt = null;
-  if (kind === 'private') {
-    var mode = randInt(0, 7, rng);
-    if (mode === 0) pkt = { kind: 'private', host: '192.168.' + randInt(0, 255, rng) + '.' + randInt(1, 254, rng), proto: 'LAN' };
-    else if (mode === 1) pkt = { kind: 'private', host: '10.' + randInt(0, 255, rng) + '.' + randInt(0, 255, rng) + '.' + randInt(1, 254, rng), proto: 'SSH' };
-    else if (mode === 2) pkt = { kind: 'private', host: '172.' + randInt(16, 31, rng) + '.' + randInt(0, 255, rng) + '.' + randInt(1, 254, rng), proto: 'RFC1918' };
-    else if (mode === 3) pkt = { kind: 'private', host: '100.' + randInt(64, 127, rng) + '.' + randInt(0, 255, rng) + '.' + randInt(1, 254, rng), proto: 'CGNAT' };
-    else if (mode === 4) pkt = { kind: 'private', host: '127.0.0.' + randInt(1, 20, rng) + ':' + PKT_DICT.ports[randInt(5, 6, rng)], proto: 'LOCAL' };
-    else if (mode === 5) pkt = { kind: 'private', host: '169.254.' + randInt(1, 254, rng) + '.' + randInt(1, 254, rng), proto: 'LINKLOCAL' };
-    else if (mode === 6) pkt = { kind: 'private', host: (randInt(0, 1, rng) ? 'fd' : 'fc') + hex4(rng).slice(2) + ':' + hex4(rng) + '::1', proto: 'IPv6 LAN' };
-    else pkt = { kind: 'private', host: PKT_DICT.lanNames[randInt(0, PKT_DICT.lanNames.length - 1, rng)] + (randInt(0, 1, rng) ? '.lan' : '.local'), proto: 'mDNS' };
-  } else if (kind === 'foreign') {
-    var froll = randInt(0, 9, rng);
-    // 30% 概率刷出容易看走眼的网段边界陷阱 IP 或海外纯 IP DNS！
-    if (froll === 0) pkt = { kind: 'foreign', host: '172.' + (randInt(0, 1, rng) ? '32' : '15') + '.' + randInt(1, 254, rng) + '.' + randInt(1, 254, rng), proto: 'IP TRAP!' };
-    else if (froll === 1) pkt = { kind: 'foreign', host: '100.' + (randInt(0, 1, rng) ? '128' : '63') + '.' + randInt(1, 254, rng) + '.' + randInt(1, 254, rng), proto: 'IP TRAP!' };
-    else if (froll === 2) pkt = { kind: 'foreign', host: '192.' + (randInt(0, 1, rng) ? '169' : '167') + '.' + randInt(1, 254, rng) + '.' + randInt(1, 254, rng), proto: 'IP TRAP!' };
-    else if (froll === 3) pkt = { kind: 'foreign', host: PKT_DICT.fgDns[randInt(0, PKT_DICT.fgDns.length - 1, rng)] + ':53', proto: 'DoH/DNS' };
-    else {
-      var fs = PKT_DICT.fgSub[randInt(0, PKT_DICT.fgSub.length - 1, rng)];
-      var fd = PKT_DICT.fgDom[randInt(0, PKT_DICT.fgDom.length - 1, rng)];
-      var tag = randInt(0, 2, rng) === 0 ? (fs + '-' + randInt(1, 9, rng)) : fs;
-      pkt = { kind: 'foreign', host: tag + '.' + fd, proto: randInt(0, 2, rng) === 0 ? 'QUIC' : 'HTTPS' };
-    }
-  } else if (kind === 'cn') {
-    var cs = PKT_DICT.cnSub[randInt(0, PKT_DICT.cnSub.length - 1, rng)];
-    var cd = PKT_DICT.cnDom[randInt(0, PKT_DICT.cnDom.length - 1, rng)];
-    var ctag = randInt(0, 2, rng) === 0 ? (cs + '-' + randInt(1, 9, rng)) : cs;
-    pkt = { kind: 'cn', host: ctag + '.' + cd, proto: 'HTTPS' };
-  } else if (kind === 'ip_cn') {
-    pkt = { kind: 'ip_cn', host: PKT_DICT.cnDns[randInt(0, PKT_DICT.cnDns.length - 1, rng)] + (randInt(0, 1, rng) ? ':53' : ''), proto: 'CN DNS' };
-  } else {
-    var as = PKT_DICT.adSub[randInt(0, PKT_DICT.adSub.length - 1, rng)];
-    var ad = PKT_DICT.adDom[randInt(0, PKT_DICT.adDom.length - 1, rng)];
-    var atag = randInt(0, 2, rng) === 0 ? (as + '-' + randInt(10, 99, rng)) : as;
-    pkt = { kind: 'ad', host: atag + '.' + ad, proto: randInt(0, 1, rng) ? 'TRACK' : 'BEACON' };
-  }
-  if (recentHosts.indexOf(pkt.host) === -1 || attempt === 7) {
-    recentHosts.push(pkt.host);
-    if (recentHosts.length > 8) recentHosts.shift();
-    return pkt;
-  }
-}
-}
 
 var ACH_DEFS = [
   { id: 'first', icon: '🎯', name: '首战告捷' },
@@ -1751,89 +1736,146 @@ var ACH_DEFS = [
   { id: 'nohit3', icon: '💎', name: '零漏防线' },
   { id: 'rush400', icon: '⏱️', name: '极速先锋' },
   { id: 'daily', icon: '🧩', name: '每日通关' },
-  { id: 'total100', icon: '👑', name: '百包宗师' }
+  { id: 'hard', icon: '🧠', name: '硬核玩家' }
 ];
 
-var store = { best: {}, ach: {}, totalOk: 0, sound: true };
+var store = { best: {}, ach: {}, totalOk: 0, sound: true, diff: 'easy' };
 try {
-  var saved = JSON.parse(localStorage.getItem('pp_state_v1') || '{}');
+  var saved = JSON.parse(localStorage.getItem('pp_state_v2') || '{}');
   if (saved && typeof saved === 'object') {
-    store.best = saved.best || {};
-    store.ach = saved.ach || {};
+    store.best = saved.best || {}; store.ach = saved.ach || {};
     store.totalOk = saved.totalOk || 0;
     if (typeof saved.sound === 'boolean') store.sound = saved.sound;
+    if (saved.diff === 'hard' || saved.diff === 'easy') store.diff = saved.diff;
   }
 } catch(e) {}
-function saveStore(){ try { localStorage.setItem('pp_state_v1', JSON.stringify(store)); } catch(e) {} }
+function saveStore(){ try { localStorage.setItem('pp_state_v2', JSON.stringify(store)); } catch(e) {} }
 
 var audioCtx = null;
 function ensureAudio(){
   if (!store.sound) return null;
-  if (!audioCtx) {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (AC) audioCtx = new AC();
-  }
+  if (!audioCtx) { var AC = window.AudioContext || window.webkitAudioContext; if (AC) audioCtx = new AC(); }
   if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
   return audioCtx;
 }
 function beep(freq, dur, type, vol, endFreq){
   var ac = ensureAudio(); if (!ac) return;
-  var now = ac.currentTime;
-  var osc = ac.createOscillator(), gain = ac.createGain();
-  osc.type = type || 'sine';
-  osc.frequency.setValueAtTime(freq, now);
+  var now = ac.currentTime, osc = ac.createOscillator(), gain = ac.createGain();
+  osc.type = type || 'sine'; osc.frequency.setValueAtTime(freq, now);
   if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
-  gain.gain.setValueAtTime(vol || 0.08, now);
-  gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-  osc.connect(gain); gain.connect(ac.destination);
-  osc.start(now); osc.stop(now + dur + 0.02);
+  gain.gain.setValueAtTime(vol || 0.08, now); gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  osc.connect(gain); gain.connect(ac.destination); osc.start(now); osc.stop(now + dur + 0.02);
 }
-function toggleSound(){
-  store.sound = !store.sound; saveStore();
-  $('btnSound').textContent = store.sound ? '🔊 音效开' : '🔇 已静音';
-}
+function toggleSound(){ store.sound = !store.sound; saveStore(); $('btnSound').textContent = store.sound ? '🔊 音效开' : '🔇 已静音'; }
 
 var G = {
-  mode: 'arcade', running: false, score: 0, combo: 0, maxCombo: 0, lives: 3, timeLeft: 60,
-  shield: 0, maxShield: 5, baseShield: 5, overdrive: false, stage: 1,
+  mode: 'arcade', diff: store.diff, running: false, score: 0, combo: 0, maxCombo: 0,
+  lives: 4, timeLeft: 60, shield: 0, maxShield: 5, baseShield: 5, overdrive: false, stage: 1,
   rulesMode: 'minimal', adBlock: false, rules: [], rng: null,
-  allSlots: [], slotLoad: [], pkt: null, pktBorn: 0, floodLeft: 0,
-  dailyIdx: 0, dailyDeck: [], dailyEmoji: [],
+  allSlots: [], slotLoad: [], pkt: null, pktBorn: 0, floodLeft: 0, tutLeft: 0, pauseUntil: 0,
+  dailyIdx: 0, dailyDeck: [], dailyEmoji: [], recent: [],
   okCount: 0, missCount: 0, reactSum: 0, deflectCount: 0, errByKind: {},
   beams: [], parts: [], texts: [], lastTs: 0, raf: 0, flashRule: '', shake: 0, lastShare: ''
 };
 
 function rRect(x, y, w, h, r){
-  ctx.beginPath();
-  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r);
   ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
 function setMode(m){
-  if (G.running) return;
-  G.mode = m;
+  if (G.running) return; G.mode = m;
   ['arcade','rush','daily'].forEach(function(k){
-    var id = k === 'arcade' ? 'modeArcade' : (k === 'rush' ? 'modeRush' : 'modeDaily');
-    $(id).classList.toggle('active', k === m);
+    $(k === 'arcade' ? 'modeArcade' : (k === 'rush' ? 'modeRush' : 'modeDaily')).classList.toggle('active', k === m);
   });
   $('kLives').textContent = m === 'rush' ? '倒计时' : (m === 'daily' ? '进度' : '生命');
   initEngine(); draw();
+}
+
+function setDiff(d){
+  if (G.running) return; G.diff = d; store.diff = d; saveStore();
+  $('diffEasy').classList.toggle('active', d === 'easy');
+  $('diffHard').classList.toggle('active', d === 'hard');
+  initEngine(); draw();
+}
+
+function bestKey(){ return G.mode + '_' + G.diff; }
+
+function genPacket(allowedKinds, rng){
+  for (var a = 0; a < 8; a++) {
+    var kind = allowedKinds[randInt(0, allowedKinds.length - 1, rng)];
+    var pkt = null;
+    if (kind === 'private') {
+      var item = PKT_DICT.lan[randInt(0, PKT_DICT.lan.length - 1, rng)];
+      var h = item[1];
+      if (h === '192.168.1.1') h = '192.168.' + randInt(0, 1, rng) + '.' + randInt(1, 254, rng);
+      else if (h === '10.0.0.12') h = '10.' + randInt(0, 20, rng) + '.0.' + randInt(1, 254, rng);
+      else if (h === '172.16.8.15') h = '172.' + randInt(16, 31, rng) + '.' + randInt(1, 50, rng) + '.' + randInt(1, 254, rng);
+      else if (h === '100.64.0.9') h = '100.' + randInt(64, 127, rng) + '.0.' + randInt(1, 254, rng);
+      pkt = { kind: 'private', friendly: item[0], icon: '🏠', host: h, proto: 'LAN' };
+    } else if (kind === 'cn') {
+      var cn = PKT_DICT.cn[randInt(0, PKT_DICT.cn.length - 1, rng)];
+      var cs = PKT_DICT.sub[randInt(0, PKT_DICT.sub.length - 1, rng)];
+      pkt = { kind: 'cn', friendly: cn[0], icon: '🇨🇳', host: cs + '.' + cn[1], proto: 'CN' };
+    } else if (kind === 'ip_cn') {
+      pkt = { kind: 'ip_cn', friendly: '国内公共 DNS', icon: '🇨🇳', host: PKT_DICT.cnDns[randInt(0, PKT_DICT.cnDns.length - 1, rng)] + ':53', proto: 'DNS' };
+    } else if (kind === 'ad') {
+      var ad = PKT_DICT.ad[randInt(0, PKT_DICT.ad.length - 1, rng)];
+      var as = PKT_DICT.adSub[randInt(0, PKT_DICT.adSub.length - 1, rng)];
+      pkt = { kind: 'ad', friendly: ad[0], icon: '🚫', host: as + '-' + randInt(1, 9, rng) + '.' + ad[1], proto: 'AD' };
+    } else {
+      var r = randInt(0, 9, rng);
+      if (r === 0 && G.diff === 'hard') {
+        pkt = { kind: 'foreign', friendly: '海外公网 IP', icon: '🌍', host: '172.' + (randInt(0, 1, rng) ? '32' : '15') + '.' + randInt(1, 250, rng) + '.' + randInt(1, 250, rng), proto: 'TRAP' };
+      } else if (r === 1 && G.diff === 'hard') {
+        pkt = { kind: 'foreign', friendly: '海外公网 IP', icon: '🌍', host: '100.' + (randInt(0, 1, rng) ? '128' : '63') + '.' + randInt(1, 250, rng) + '.' + randInt(1, 250, rng), proto: 'TRAP' };
+      } else if (r === 2) {
+        pkt = { kind: 'foreign', friendly: '海外加密 DNS', icon: '🌍', host: PKT_DICT.fgDns[randInt(0, PKT_DICT.fgDns.length - 1, rng)] + ':53', proto: 'DNS' };
+      } else {
+        var fg = PKT_DICT.fg[randInt(0, PKT_DICT.fg.length - 1, rng)];
+        var fs = PKT_DICT.sub[randInt(0, PKT_DICT.sub.length - 1, rng)];
+        pkt = { kind: 'foreign', friendly: fg[0], icon: '🌍', host: fs + '.' + fg[1], proto: 'INTL' };
+      }
+    }
+    if (G.recent.indexOf(pkt.friendly) === -1 || a === 7) {
+      G.recent.push(pkt.friendly);
+      if (G.recent.length > 4) G.recent.shift();
+      return pkt;
+    }
+  }
+}
+
+function clearGuides(){
+  ['bDirect','bWarp','bReject','bShield'].forEach(function(id){ $(id).classList.remove('guide'); });
+}
+
+function applyGuideForCurrent(){
+  clearGuides();
+  if (!G.running || !G.pkt || G.diff !== 'easy' || G.tutLeft <= 0) return;
+  if (G.pkt.dpi) $('bShield').classList.add('guide');
+  else {
+    var exp = classifyPacket(G.pkt, G.rules);
+    if (exp.action === 'DIRECT') $('bDirect').classList.add('guide');
+    else if (exp.action === 'WARP') $('bWarp').classList.add('guide');
+    else $('bReject').classList.add('guide');
+  }
 }
 
 function initEngine(){
   var seedStr = G.mode === 'daily' ? ('daily-' + PUB.today) : PUB.seed;
   var h = fnv1a32(seedStr);
   G.rng = mulberry32(h);
-  var wgPool = pickStratifiedWgSlots(PUB.wgCidrs, PUB.wgPrio, PUB.wgSec, 4, G.rng);
-  var mqPool = pickStratifiedMasqueSlots(PUB.mqIps, PUB.mqPrio, PUB.mqSec, 4, G.rng);
-  G.allSlots = wgPool.concat(mqPool);
+  G.allSlots = pickStratifiedWgSlots(PUB.wgCidrs, PUB.wgPrio, PUB.wgSec, 4, G.rng)
+    .concat(pickStratifiedMasqueSlots(PUB.mqIps, PUB.mqPrio, PUB.mqSec, 4, G.rng));
   G.slotLoad = G.allSlots.map(function(_, i){ return 15 + (h >>> (i * 2)) % 25; });
   var awg = computeAwgParams([h & 255, (h >>> 8) & 255, (h >>> 16) & 255], 'balanced');
   G.baseShield = awg ? awg.jc : 4;
   G.maxShield = G.baseShield; G.shield = G.baseShield;
   $('seedLabel').textContent = (G.mode === 'daily' ? PUB.today : PUB.seed.slice(-6)) + ' · ' + h.toString(16).slice(0, 6);
-  $('awgPill').textContent = 'jc=' + G.baseShield + ' · jmin=' + (awg ? awg.jmin : 0);
+  $('awgPill').textContent = 'jc=' + G.baseShield;
+  $('diffEasy').classList.toggle('active', G.diff === 'easy');
+  $('diffHard').classList.toggle('active', G.diff === 'hard');
   renderSlots(-1); renderAch();
   applyStageRules(G.mode === 'arcade' ? 1 : 3);
   updateHud();
@@ -1843,7 +1885,7 @@ function unlockAch(id){
   if (store.ach[id]) return;
   store.ach[id] = true; saveStore(); renderAch();
   var found = ACH_DEFS.filter(function(a){ return a.id === id; })[0];
-  if (found) addFloat(cv.width / 2, 70, '🏆 解锁成就: ' + found.name, '#fde68a');
+  if (found) addFloat(cv.width / 2, 70, '🏆 ' + found.name, '#fde68a');
 }
 
 function renderAch(){
@@ -1859,9 +1901,9 @@ function renderAch(){
 
 function applyStageRules(st){
   G.stage = st;
-  if (st === 1) { G.rulesMode = 'minimal'; G.adBlock = false; $('stagePill').textContent = 'Stage 1 · 基础'; }
-  else if (st === 2) { G.rulesMode = 'cn'; G.adBlock = false; $('stagePill').textContent = 'Stage 2 · 区域分流'; }
-  else { G.rulesMode = 'cn'; G.adBlock = true; $('stagePill').textContent = 'Stage ' + st + ' · 完全体'; }
+  if (st === 1) { G.rulesMode = 'cn'; G.adBlock = false; $('stagePill').textContent = 'Stage 1 · 放行与隧道'; }
+  else if (st === 2) { G.rulesMode = 'cn'; G.adBlock = true; $('stagePill').textContent = 'Stage 2 · 解锁拦广告'; }
+  else { G.rulesMode = 'cn'; G.adBlock = true; $('stagePill').textContent = 'Stage ' + st + ' · 完整防御'; }
   G.rules = buildRuleSet(G.rulesMode, G.adBlock);
   var ul = $('ruleList'); ul.textContent = '';
   for (var i = 0; i < G.rules.length; i++) {
@@ -1881,14 +1923,10 @@ function renderSlots(activeIdx){
     var d = document.createElement('div');
     d.className = 'node' + (s.tier === 'priority' ? ' prio' : '') + (i === activeIdx ? ' active' : '');
     var t1 = document.createElement('div');
-    t1.textContent = (s.proto === 'AWG' ? 'WG ' : 'MQ ') + s.host.split('.').slice(-2).join('.') + ':' + s.port;
-    var t2 = document.createElement('div'); t2.style.opacity = '0.7'; t2.style.fontSize = '9px';
-    t2.textContent = s.tier === 'priority' ? 'FAST · +5' : 'BACKUP';
+    t1.textContent = (s.tier === 'priority' ? '⚡ ' : '• ') + (s.proto === 'AWG' ? '主干 ' : '极速 ') + s.host.split('.').slice(-2).join('.') + ':' + s.port;
     var bar = document.createElement('div'); bar.className = 'node-bar';
     var fill = document.createElement('i'); fill.style.width = Math.min(100, G.slotLoad[i] || 15) + '%';
-    bar.appendChild(fill);
-    d.appendChild(t1); d.appendChild(t2); d.appendChild(bar);
-    box.appendChild(d);
+    bar.appendChild(fill); d.appendChild(t1); d.appendChild(bar); box.appendChild(d);
   }
 }
 
@@ -1896,7 +1934,7 @@ function setFeed(msg, col){ var f = $('feed'); f.textContent = msg; f.style.colo
 
 function updateHud(){
   $('hScore').textContent = String(G.score);
-  $('hBest').textContent = String(store.best[G.mode] || 0);
+  $('hBest').textContent = String(store.best[bestKey()] || 0);
   $('hCombo').textContent = G.overdrive ? (G.combo + ' ×2') : String(G.combo);
   $('hShield').textContent = G.shield + '/' + G.maxShield;
   if (G.mode === 'rush') $('hLives').textContent = Math.max(0, Math.ceil(G.timeLeft)) + 's';
@@ -1909,10 +1947,10 @@ function updateHud(){
 function buildDailyDeck(){
   var deck = [];
   for (var i = 0; i < 25; i++) {
-    if (i > 0 && i % 6 === 0) deck.push({ kind: 'dpi', host: 'SCANNER PROBE', proto: 'ALERT', dpi: true, gold: false });
+    if (i > 0 && i % 7 === 0) deck.push({ kind: 'dpi', friendly: '干扰探测波', icon: '⚡', host: 'SCANNER PROBE', proto: 'WAVE', dpi: true, gold: false });
     else {
-        var p = genDynamicPacket(['private', 'foreign', 'cn', 'ip_cn', 'ad'], G.rng);
-      deck.push({ kind: p.kind, host: p.host, proto: p.proto, dpi: false, gold: i % 8 === 3 });
+      var p = genPacket(['private', 'cn', 'ip_cn', 'foreign', 'ad'], G.rng);
+      p.dpi = false; p.gold = (i % 8 === 3); deck.push(p);
     }
   }
   return deck;
@@ -1922,30 +1960,30 @@ function spawnPkt(){
   if (G.mode === 'daily') {
     if (G.dailyIdx >= 25) { endGame(true); return; }
     var dp = G.dailyDeck[G.dailyIdx];
-    G.pkt = { kind: dp.kind, host: dp.host, proto: dp.proto, dpi: dp.dpi, gold: dp.gold, y: 26, speed: 70 + G.dailyIdx * 3 };
-    G.pktBorn = performance.now(); return;
+    G.pkt = { kind: dp.kind, friendly: dp.friendly, icon: dp.icon, host: dp.host, proto: dp.proto, dpi: dp.dpi, gold: dp.gold, y: 30, speed: (G.diff === 'easy' ? 46 : 64) + G.dailyIdx * 2 };
+    G.pktBorn = performance.now(); applyGuideForCurrent(); return;
   }
   if (G.floodLeft > 0) {
     G.floodLeft -= 1;
-    $('waveBanner').textContent = 'FLOOD WAVE · 剩余 ' + (G.floodLeft + 1);
+    $('waveBanner').textContent = '干扰波来袭！剩余 ' + (G.floodLeft + 1);
     $('waveBanner').classList.remove('hide');
-    G.pkt = { kind: 'dpi', host: 'FLOOD PROBE', proto: 'WAVE', dpi: true, gold: false, y: 24, speed: 92 + Math.min(60, G.combo * 2.5) };
-    G.pktBorn = performance.now(); return;
+    G.pkt = { kind: 'dpi', friendly: '干扰探测波', icon: '⚡', host: 'FLOOD PROBE', proto: 'WAVE', dpi: true, gold: false, y: 30, speed: 68 + Math.min(48, G.combo * 2) };
+    G.pktBorn = performance.now(); applyGuideForCurrent(); return;
   }
   $('waveBanner').classList.add('hide');
   var isDpi = G.stage >= 3 && G.rng() < 0.16;
+  var base = (G.diff === 'easy' ? 38 : 54) + (G.mode === 'rush' ? 10 : 0) + (G.stage - 1) * 9 + Math.min(60, G.combo * 2.4);
+  if (G.tutLeft > 0 && G.diff === 'easy') base = 32;
   if (isDpi) {
-    G.pkt = { kind: 'dpi', host: 'SCANNER PROBE', proto: 'ALERT', dpi: true, gold: false, y: 24, speed: 66 + Math.min(72, G.combo * 3.5) };
+    G.pkt = { kind: 'dpi', friendly: '干扰探测波', icon: '⚡', host: 'SCANNER PROBE', proto: 'ALERT', dpi: true, gold: false, y: 30, speed: base };
   } else {
-    var kinds = G.stage === 1
-      ? ['private', 'foreign']
-     : (G.stage === 2 ? ['private', 'foreign', 'cn', 'ip_cn'] : ['private', 'foreign', 'cn', 'ip_cn', 'ad']);
-    var pick = genDynamicPacket(kinds, G.rng);
+    var kinds = G.stage === 1 ? ['private', 'cn', 'foreign'] : ['private', 'cn', 'ip_cn', 'foreign', 'ad'];
+    var pick = genPacket(kinds, G.rng);
     var gold = G.rng() < 0.12;
-    var baseSpd = (G.mode === 'rush' ? 68 : 54) + (G.stage - 1) * 14 + Math.min(88, G.combo * 3.2);
-    G.pkt = { kind: pick.kind, host: pick.host, proto: gold ? 'PRIORITY' : pick.proto, dpi: false, gold: gold, y: 24, speed: gold ? baseSpd * 1.15 : baseSpd };
+    G.pkt = { kind: pick.kind, friendly: pick.friendly, icon: pick.icon, host: pick.host, proto: pick.proto, dpi: false, gold: gold, y: 30, speed: gold ? base * 1.1 : base };
   }
   G.pktBorn = performance.now();
+  applyGuideForCurrent();
 }
 
 function burst(x, y, col, count){
@@ -1958,113 +1996,122 @@ function addFloat(x, y, txt, col){ G.texts.push({ x: x, y: y, txt: txt, col: col
 function spawnBeam(tx, col){ G.beams.push({ x1: cv.width / 2, y1: cv.height - 56, x2: tx, y2: cv.height - 10, color: col, life: 1 }); }
 
 function startGame(){
-  recentHosts = [];
   ensureAudio(); initEngine();
-  G.running = true; G.score = 0; G.combo = 0; G.maxCombo = 0; G.lives = 3; G.timeLeft = 60;
-  G.overdrive = false; G.floodLeft = 0; G.okCount = 0; G.missCount = 0; G.reactSum = 0;
-  G.deflectCount = 0; G.errByKind = {}; G.beams = []; G.parts = []; G.texts = [];
-  G.flashRule = ''; G.shake = 0; G.dailyIdx = 0; G.dailyEmoji = [];
+  G.running = true; G.score = 0; G.combo = 0; G.maxCombo = 0; G.lives = 4; G.timeLeft = 60;
+  G.overdrive = false; G.floodLeft = 0; G.tutLeft = (G.diff === 'easy' && G.mode === 'arcade') ? 4 : 0;
+  G.pauseUntil = 0; G.recent = [];
+  G.okCount = 0; G.missCount = 0; G.reactSum = 0; G.deflectCount = 0; G.errByKind = {};
+  G.beams = []; G.parts = []; G.texts = []; G.flashRule = ''; G.shake = 0; G.dailyIdx = 0; G.dailyEmoji = [];
   if (G.mode === 'daily') { G.dailyDeck = buildDailyDeck(); G.maxShield = Math.max(G.baseShield, 5); G.shield = G.maxShield; }
+  if (G.diff === 'hard') unlockAch('hard');
   $('overlay').classList.add('hide'); $('ovStats').classList.add('hide'); $('shareBtn').classList.add('hide');
   ['bDirect','bWarp','bReject','bShield'].forEach(function(id){ $(id).disabled = false; });
   updateHud(); spawnPkt(); beep(440, 0.08, 'sine', 0.06, 660);
-  setFeed(G.mode === 'daily' ? '每日同种子挑战开始！共 25 个包' : (G.mode === 'rush' ? '60 秒极速竞速开始！' : '街机模式启动：连击 10 进入 OVERDRIVE'), 'var(--cyan)');
+  setFeed(G.diff === 'easy' ? '跟着发光按钮或看卡片图标点就好！' : '硬核模式：纯地址挑战，得分 ×1.5', 'var(--cyan)');
   G.lastTs = performance.now(); cancelAnimationFrame(G.raf); G.raf = requestAnimationFrame(loop);
 }
 
 function addScore(pts){
   G.score += pts;
-  if (G.score > (store.best[G.mode] || 0)) { store.best[G.mode] = G.score; saveStore(); }
+  var bk = bestKey();
+  if (G.score > (store.best[bk] || 0)) { store.best[bk] = G.score; saveStore(); }
   if (G.mode === 'arcade') {
-    var tgt = G.score >= 300 ? 3 : (G.score >= 110 ? 2 : 1);
-    if (tgt !== G.stage) { applyStageRules(tgt); beep(523, 0.14, 'triangle', 0.07, 784); addFloat(cv.width / 2, 110, 'STAGE ' + tgt + ' UNLOCKED', '#f59e0b'); }
+    var tgt = G.score >= 150 ? 3 : (G.score >= 60 ? 2 : 1);
+    if (tgt !== G.stage) {
+      applyStageRules(tgt); beep(523, 0.14, 'triangle', 0.07, 784);
+      addFloat(cv.width / 2, 105, tgt === 2 ? '新关卡：解锁丢广告 🗑️' : '新关卡：解锁干扰波 🛡️', '#f59e0b');
+    }
   }
 }
 
+function friendlyAction(a){ return a === 'DIRECT' ? '绿(放行回家)' : (a === 'WARP' ? '蓝(走快隧道)' : '红(丢掉广告)'); }
+
 function handleMiss(reason, kind){
   G.combo = 0; G.overdrive = false; G.maxShield = G.baseShield; if (G.shield > G.maxShield) G.shield = G.maxShield;
-  G.missCount += 1; G.shake = 11;
+  G.missCount += 1; G.shake = 10; clearGuides();
   if (kind) G.errByKind[kind] = (G.errByKind[kind] || 0) + 1;
-  beep(200, 0.18, 'sawtooth', 0.07, 90);
-  burst(cv.width / 2, G.pkt ? G.pkt.y : 160, '#f43f5e', 14);
+  beep(200, 0.16, 'sawtooth', 0.06, 95);
+  burst(cv.width / 2, G.pkt ? G.pkt.y : 160, '#f43f5e', 12);
   if (G.mode === 'daily') { G.dailyEmoji.push('🟥'); G.dailyIdx += 1; }
   setFeed('✗ ' + reason, 'var(--rose)');
+  G.pkt = null; G.pauseUntil = performance.now() + 620;
   if (G.mode === 'rush') {
     G.timeLeft = Math.max(0, G.timeLeft - 3); addFloat(cv.width / 2, 130, '-3s', '#f43f5e'); updateHud();
-    if (G.timeLeft <= 0) endGame(true); else spawnPkt();
-  } else if (G.mode === 'daily') { updateHud(); spawnPkt(); }
-  else { G.lives -= 1; updateHud(); if (G.lives <= 0) endGame(false); else spawnPkt(); }
+    if (G.timeLeft <= 0) endGame(true);
+  } else if (G.mode === 'daily') {
+    updateHud();
+  } else {
+    G.lives -= 1; updateHud();
+    if (G.lives <= 0) endGame(false);
+  }
 }
 
 function onSuccess(label, col, bonusPts, emoji, idxForSlot){
   var react = Math.round(performance.now() - G.pktBorn);
   G.reactSum += react; G.okCount += 1; store.totalOk += 1; G.combo += 1;
+  if (G.tutLeft > 0) G.tutLeft -= 1;
   if (G.combo > G.maxCombo) G.maxCombo = G.combo;
   if (G.combo >= 10 && !G.overdrive) {
     G.overdrive = true; G.maxShield = G.baseShield + 2; G.shield = Math.min(G.maxShield, G.shield + 1);
-    beep(523, 0.25, 'triangle', 0.09, 1046); addFloat(cv.width / 2, 95, 'OVERDRIVE ×2!', '#c084fc'); unlockAch('fever');
+    beep(523, 0.25, 'triangle', 0.09, 1046); addFloat(cv.width / 2, 95, '狂热双倍 ×2!', '#c084fc'); unlockAch('fever');
   }
   if (G.combo >= 10) unlockAch('combo10');
-  if (store.totalOk >= 100) unlockAch('total100');
   if (G.mode === 'arcade' && G.stage >= 3 && G.missCount === 0) unlockAch('nohit3');
-  if (G.combo % 5 === 0 && G.shield < G.maxShield) { G.shield += 1; addFloat(cv.width / 2, 150, '+1 脉冲盾', '#fcd34d'); }
+  if (G.combo % 5 === 0 && G.shield < G.maxShield) { G.shield += 1; addFloat(cv.width / 2, 148, '+1 干扰盾', '#fcd34d'); }
   if (G.mode === 'daily') { G.dailyEmoji.push(emoji); G.dailyIdx += 1; }
 
-  var mult = G.overdrive ? 2 : 1;
-  var pts = (10 + Math.min(24, G.combo * 2) + bonusPts) * mult;
+  var mult = (G.overdrive ? 2 : 1) * (G.diff === 'hard' ? 1.5 : 1);
+  var pts = Math.round((10 + Math.min(20, G.combo * 2) + bonusPts) * mult);
   addScore(pts);
   var pitch = 360 + Math.min(480, G.combo * 24);
   beep(pitch, 0.08, 'sine', 0.06, pitch * 1.18);
-  burst(cv.width / 2, G.pkt ? G.pkt.y : 160, col, G.pkt && G.pkt.gold ? 20 : 11);
-  addFloat(cv.width / 2, G.pkt ? G.pkt.y - 16 : 120, '+' + pts + (G.overdrive ? ' (×2)' : ''), col);
+  burst(cv.width / 2, G.pkt ? G.pkt.y : 160, col, G.pkt && G.pkt.gold ? 20 : 10);
+  addFloat(cv.width / 2, G.pkt ? G.pkt.y - 16 : 120, '+' + pts, col);
   if (typeof idxForSlot === 'number') { G.slotLoad[idxForSlot] = Math.min(100, (G.slotLoad[idxForSlot] || 15) + 18); renderSlots(idxForSlot); }
   saveStore(); updateHud();
-  if (G.mode === 'arcade' && G.okCount > 0 && G.okCount % 18 === 0 && G.stage >= 3 && G.floodLeft === 0) {
-    G.floodLeft = 3; addFloat(cv.width / 2, 120, 'FLOOD WAVE!', '#f59e0b');
+  if (G.mode === 'arcade' && G.okCount > 0 && G.okCount % 16 === 0 && G.stage >= 3 && G.floodLeft === 0) {
+    G.floodLeft = 3; addFloat(cv.width / 2, 120, '干扰波突袭!', '#f59e0b');
   }
-  setFeed('✓ ' + label, col); spawnPkt();
+  setFeed('✓ ' + label, col);
+  spawnPkt();
 }
 
 function fireGate(choice){
   if (!G.running || !G.pkt) return;
-  if (G.pkt.dpi) { handleMiss('探测波请按 [Space / 上滑] 用脉冲盾偏转！', 'dpi'); return; }
+  if (G.pkt.dpi) { handleMiss('这是橙色干扰波，按 [空格 / 开盾弹飞]！', 'dpi'); return; }
   var res = classifyPacket(G.pkt, G.rules);
   G.flashRule = res.rule; applyStageRules(G.stage);
   var tx = choice === 'DIRECT' ? cv.width * 0.2 : (choice === 'WARP' ? cv.width * 0.5 : cv.width * 0.8);
   var col = choice === 'DIRECT' ? '#22c55e' : (choice === 'WARP' ? '#38bdf8' : '#f43f5e');
   spawnBeam(tx, col);
-
   if (choice === res.action) {
-    var bonus = G.pkt.gold ? 20 : 0;
+    var bonus = G.pkt.gold ? 15 : 0;
     var slotIdx = null;
-    if (choice === 'WARP') {
-      slotIdx = randInt(0, G.allSlots.length - 1, G.rng);
-      if (G.allSlots[slotIdx].tier === 'priority') bonus += 5;
-    }
-    $('engineTag').textContent = 'Engine: classifyPacket() + ' + (choice === 'WARP' ? 'pickStratified()' : 'buildRuleSet()');
-    onSuccess(res.rule.replace('🚀 节点选择', 'TUNNEL'), col, bonus, choice === 'DIRECT' ? '🟩' : (choice === 'WARP' ? '🟦' : '🟪'), slotIdx);
+    if (choice === 'WARP') { slotIdx = randInt(0, G.allSlots.length - 1, G.rng); if (G.allSlots[slotIdx].tier === 'priority') bonus += 5; }
+    $('engineTag').textContent = '内核执行：' + (typeof matchIpv4Cidr === 'function' && /^\d/.test(G.pkt.host) ? 'matchIpv4Cidr()' : 'classifyPacket()') + (choice === 'WARP' ? ' + pickStratified()' : '');
+    onSuccess(G.pkt.friendly + ' → ' + res.rule.replace('🚀 节点选择', 'TUNNEL'), col, bonus, choice === 'DIRECT' ? '🟩' : (choice === 'WARP' ? '🟦' : '🟪'), slotIdx);
   } else {
-    handleMiss(G.pkt.host + ' 应走 ' + (res.action === 'WARP' ? 'TUNNEL' : res.action), G.pkt.kind);
+    handleMiss(G.pkt.friendly + '（' + G.pkt.host + '）应该点 ' + friendlyAction(res.action), G.pkt.kind);
   }
 }
 
 function fireShield(){
   if (!G.running || !G.pkt) return;
-  if (G.shield <= 0) { setFeed('脉冲盾耗尽，连击 5 次可自动补充', 'var(--amber)'); beep(160, 0.08, 'square', 0.04); return; }
+  if (G.shield <= 0) { setFeed('干扰盾用完了，连击 5 次可自动补充', 'var(--amber)'); beep(160, 0.08, 'square', 0.04); return; }
   G.shield -= 1;
   if (G.pkt.dpi) {
     G.deflectCount += 1; if (G.deflectCount >= 3) unlockAch('shield3');
     spawnBeam(cv.width * 0.5, '#f59e0b'); beep(620, 0.16, 'triangle', 0.08, 280);
-    $('engineTag').textContent = 'Engine: computeAwgParams() decoy deflected!';
+    $('engineTag').textContent = '内核执行：computeAwgParams() 释放干扰包';
     if (G.mode === 'arcade' && G.floodLeft === 0 && G.stage >= 3 && G.lives < 5) G.lives = Math.min(5, G.lives + 1);
-    onSuccess('脉冲盾偏转成功！', '#f59e0b', 20, '🟨', null);
+    onSuccess('成功弹飞干扰波！', '#f59e0b', 20, '🟨', null);
   } else {
-    beep(300, 0.07, 'triangle', 0.04, 180); setFeed('释放干扰脉冲（当前包不是探测波）', 'var(--muted)'); updateHud();
+    beep(300, 0.07, 'triangle', 0.04, 180); setFeed('释放了一次空盾（只有橙色干扰波才需要开盾）', 'var(--muted)'); updateHud();
   }
 }
 
 function endGame(completed){
-  G.running = false; cancelAnimationFrame(G.raf);
+  G.running = false; cancelAnimationFrame(G.raf); clearGuides();
   $('waveBanner').classList.add('hide');
   ['bDirect','bWarp','bReject','bShield'].forEach(function(id){ $(id).disabled = true; });
   unlockAch('first');
@@ -2073,20 +2120,21 @@ function endGame(completed){
   var total = G.okCount + G.missCount;
   var acc = total ? Math.round((G.okCount / total) * 100) : 0;
   var avg = G.okCount ? Math.round(G.reactSum / G.okCount) : 0;
-  var worst = '-', maxE = 0;
-  Object.keys(G.errByKind).forEach(function(k){ if (G.errByKind[k] > maxE) { maxE = G.errByKind[k]; worst = k; } });
+  var names = { private: '家里设备', cn: '国内网站', ip_cn: '国内DNS', foreign: '海外网站', ad: '弹窗广告', dpi: '干扰波' };
+  var worst = '无', maxE = 0;
+  Object.keys(G.errByKind).forEach(function(k){ if (G.errByKind[k] > maxE) { maxE = G.errByKind[k]; worst = names[k] || k; } });
 
-  $('ovTitle').textContent = completed ? '挑战完成！' : '防线过载 · 游戏结束';
-  $('ovDesc').textContent = G.mode === 'daily' ? ('每日挑战 ' + PUB.today + ' 已结算') : ('模式：' + (G.mode === 'rush' ? '60秒竞速' : '街机无尽'));
-  $('ovStats').textContent = '得分: ' + G.score + '  |  历史最高: ' + (store.best[G.mode] || 0) + '\\n准确率: ' + acc + '%  |  最高连击: ' + G.maxCombo + '  |  平均反应: ' + avg + 'ms\\n最易失误类型: ' + worst;
+  $('ovTitle').textContent = completed ? '太棒了，通关完成！' : '防线休息一下 · 本局结束';
+  $('ovDesc').textContent = (G.diff === 'easy' ? '轻松图标' : '硬核纯地址') + ' · ' + (G.mode === 'daily' ? ('每日挑战 ' + PUB.today) : (G.mode === 'rush' ? '60秒竞速' : '街机闯关'));
+  $('ovStats').textContent = '得分: ' + G.score + '  |  最高: ' + (store.best[bestKey()] || 0) + '\\n准确率: ' + acc + '%  |  最高连击: ' + G.maxCombo + '  |  平均反应: ' + avg + 'ms\\n最容易点错: ' + worst;
   $('ovStats').classList.remove('hide'); $('ovBtn').textContent = '再来一局';
   var rowEmoji = G.dailyEmoji.length ? ('\\n' + G.dailyEmoji.slice(0, 15).join('') + (G.dailyEmoji.length > 15 ? '\\n' + G.dailyEmoji.slice(15).join('') : '')) : '';
-  G.lastShare = 'PacketPulse [' + G.mode.toUpperCase() + ' ' + PUB.today + '] ' + G.score + 'pts · ' + acc + '% · ' + G.maxCombo + 'x' + rowEmoji;
+  G.lastShare = 'PacketPulse [' + G.mode.toUpperCase() + '/' + G.diff.toUpperCase() + ' ' + PUB.today + '] ' + G.score + '分 · ' + acc + '% · ' + G.maxCombo + '连击' + rowEmoji;
   $('shareBtn').classList.remove('hide'); $('overlay').classList.remove('hide');
 }
 
 async function copyShare(){
-  try { await navigator.clipboard.writeText(G.lastShare); $('shareBtn').textContent = '已复制战绩 ✓'; setTimeout(function(){ $('shareBtn').textContent = '复制 Emoji 战绩'; }, 1800); }
+  try { await navigator.clipboard.writeText(G.lastShare); $('shareBtn').textContent = '已复制 ✓'; setTimeout(function(){ $('shareBtn').textContent = '复制战绩卡片'; }, 1800); }
   catch(e) { setFeed(G.lastShare, 'var(--cyan)'); }
 }
 
@@ -2095,11 +2143,12 @@ function loop(ts){
   var dt = Math.min(0.05, (ts - G.lastTs) / 1000); G.lastTs = ts;
   if (G.mode === 'rush') { G.timeLeft -= dt; if (G.timeLeft <= 0) { updateHud(); endGame(true); return; } }
   for (var li = 0; li < G.slotLoad.length; li++) G.slotLoad[li] = Math.max(8, G.slotLoad[li] - 12 * dt);
+  if (G.pauseUntil > 0 && ts >= G.pauseUntil) { G.pauseUntil = 0; spawnPkt(); }
   if (G.pkt) {
     G.pkt.y += G.pkt.speed * dt;
-    if (G.pkt.y >= cv.height - 64) {
-      if (G.pkt.dpi) handleMiss('探测波穿透防线！', 'dpi');
-      else handleMiss('超时漏过：' + G.pkt.host, G.pkt.kind);
+    if (G.pkt.y >= cv.height - 68) {
+      if (G.pkt.dpi) handleMiss('干扰波撞上防线了！下次按空格开盾', 'dpi');
+      else handleMiss('漏接了 ' + G.pkt.friendly + '（' + G.pkt.host + '）', G.pkt.kind);
     }
   }
   for (var pi = G.parts.length - 1; pi >= 0; pi--) {
@@ -2113,6 +2162,14 @@ function loop(ts){
   if (G.mode === 'rush') updateHud();
   draw();
   if (G.running) G.raf = requestAnimationFrame(loop);
+}
+
+function colorForPkt(p){
+  if (p.dpi) return '#f59e0b';
+  if (G.diff === 'hard') return p.gold ? '#fde047' : '#38bdf8';
+  if (p.kind === 'private' || p.kind === 'cn' || p.kind === 'ip_cn') return '#22c55e';
+  if (p.kind === 'ad') return '#f43f5e';
+  return '#38bdf8';
 }
 
 function draw(){
@@ -2129,14 +2186,14 @@ function draw(){
   ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h - 56); ctx.stroke(); ctx.setLineDash([]);
 
   var gates = [
-    { x: w * 0.2, label: 'DIRECT', col: '#22c55e' },
-    { x: w * 0.5, label: 'TUNNEL', col: '#38bdf8' },
-    { x: w * 0.8, label: 'BLOCK', col: '#f43f5e' }
+    { x: w * 0.2, label: '🏠 放行', col: '#22c55e' },
+    { x: w * 0.5, label: '🚀 隧道', col: '#38bdf8' },
+    { x: w * 0.8, label: '🗑️ 丢弃', col: '#f43f5e' }
   ];
   for (var i = 0; i < gates.length; i++) {
     var g = gates[i]; ctx.strokeStyle = g.col; ctx.fillStyle = 'rgba(13,20,38,0.92)'; ctx.lineWidth = 2;
     rRect(g.x - 56, h - 42, 112, 30, 8); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = g.col; ctx.font = 'bold 12px ui-monospace,monospace'; ctx.textAlign = 'center'; ctx.fillText(g.label, g.x, h - 23);
+    ctx.fillStyle = g.col; ctx.font = 'bold 12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(g.label, g.x, h - 22);
   }
 
   for (var bi = G.beams.length - 1; bi >= 0; bi--) {
@@ -2144,7 +2201,6 @@ function draw(){
     ctx.beginPath(); ctx.moveTo(bm.x1, bm.y1); ctx.lineTo(bm.x2, bm.y2); ctx.stroke();
     ctx.globalAlpha = 1; bm.life -= 0.08; if (bm.life <= 0) G.beams.splice(bi, 1);
   }
-
   for (var pi = 0; pi < G.parts.length; pi++) {
     var pt = G.parts[pi]; ctx.globalAlpha = Math.max(0, pt.life); ctx.fillStyle = pt.col;
     ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2); ctx.fill();
@@ -2152,23 +2208,28 @@ function draw(){
   ctx.globalAlpha = 1;
 
   if (G.pkt) {
-    var p = G.pkt;
-    var stroke = p.dpi ? '#f59e0b' : (p.gold ? '#fde047' : '#38bdf8');
-    var bg = p.dpi ? 'rgba(245,158,11,0.22)' : (p.gold ? 'rgba(234,179,8,0.18)' : 'rgba(13,20,38,0.95)');
-    var bw = Math.min(360, Math.max(180, p.host.length * 10 + 48));
-    ctx.fillStyle = bg; ctx.strokeStyle = stroke; ctx.lineWidth = (p.dpi || p.gold) ? 2.6 : 1.8;
-    rRect(w / 2 - bw / 2, p.y - 22, bw, 46, 12); ctx.fill(); ctx.stroke();
+    var p = G.pkt, stroke = colorForPkt(p);
+    var easy = G.diff === 'easy';
+    var topText = easy ? (p.icon + ' ' + p.friendly) : (p.gold ? '★ PRIORITY BONUS ★' : p.proto);
+    var mainText = easy ? p.host : p.host;
+    var bw = Math.min(380, Math.max(200, Math.max(topText.length * 14, mainText.length * 9) + 46));
+    var bh = easy ? 56 : 46;
+    ctx.fillStyle = p.dpi ? 'rgba(245,158,11,0.22)' : 'rgba(13,20,38,0.96)';
+    ctx.strokeStyle = stroke; ctx.lineWidth = (p.dpi || p.gold || easy) ? 2.6 : 1.8;
+    rRect(w / 2 - bw / 2, p.y - bh / 2, bw, bh, 14); ctx.fill(); ctx.stroke();
     ctx.textAlign = 'center';
-    ctx.fillStyle = p.dpi ? '#fcd34d' : (p.gold ? '#fef08a' : '#7dd3fc');
-    ctx.font = 'bold 10px ui-monospace,monospace';
-    ctx.fillText(p.gold ? '★ PRIORITY BONUS ★' : p.proto, w / 2, p.y - 6);
-    ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 14px ui-monospace,monospace';
-    ctx.fillText(p.host, w / 2, p.y + 13);
+    if (easy) {
+      ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 17px system-ui,sans-serif'; ctx.fillText(topText, w / 2, p.y - 4);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '11px ui-monospace,monospace'; ctx.fillText(mainText, w / 2, p.y + 16);
+    } else {
+      ctx.fillStyle = p.dpi ? '#fcd34d' : (p.gold ? '#fef08a' : '#7dd3fc'); ctx.font = 'bold 10px ui-monospace,monospace'; ctx.fillText(topText, w / 2, p.y - 6);
+      ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 14px ui-monospace,monospace'; ctx.fillText(mainText, w / 2, p.y + 13);
+    }
   }
 
   for (var ti = 0; ti < G.texts.length; ti++) {
     var tx = G.texts[ti]; ctx.globalAlpha = Math.max(0, tx.life); ctx.fillStyle = tx.col;
-    ctx.font = 'bold 13px ui-monospace,monospace'; ctx.textAlign = 'center'; ctx.fillText(tx.txt, tx.x, tx.y);
+    ctx.font = 'bold 14px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillText(tx.txt, tx.x, tx.y);
   }
   ctx.globalAlpha = 1; ctx.restore();
 }
@@ -2199,7 +2260,6 @@ document.addEventListener('keydown', function(e){
   else if (k === '3' || k === 'd' || e.key === 'ArrowRight') fireGate('REJECT');
   else if (e.key === ' ' || e.key === 'ArrowUp') { e.preventDefault(); fireShield(); }
 });
-
 ${defaultHintScript}
 
 $('btnSound').textContent = store.sound ? '🔊 音效开' : '🔇 已静音';

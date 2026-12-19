@@ -100,7 +100,7 @@ jobs:
           const hJson = await hRes.json();
           assert.equal(hJson.ok, true);
           assert.equal(hJson.app, 'ZeroWARP');
-          assert.equal(hJson.version, '1.6.1');
+          assert.equal(hJson.version, '1.7.0');
           assert.equal(hJson.wgReady, true);
           assert.equal(hJson.masqueReady, true);
 
