@@ -259,7 +259,33 @@ function buildRuleSet(rulesMode, adBlock) {
     return out;
 }
 
+function matchIpv4Cidr(host, cidr) {
+    const ipStr = /^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(host) ? host.split(':')[0] : host;
+    const parts = ipStr.split('.');
+    if (parts.length !== 4) return false;
+    let ip = 0;
+    for (let i = 0; i < 4; i++) {
+        if (!/^\d{1,3}$/.test(parts[i])) return false;
+        const n = parseInt(parts[i], 10);
+        if (n > 255) return false;
+        ip = ((ip << 8) | n) >>> 0;
+    }
+    const cp = cidr.split('/');
+    if (cp.length !== 2) return false;
+    const np = cp[0].split('.');
+    const bits = parseInt(cp[1], 10);
+    if (np.length !== 4 || !Number.isFinite(bits) || bits < 0 || bits > 32) return false;
+    let net = 0;
+    for (let j = 0; j < 4; j++) net = ((net << 8) | parseInt(np[j], 10)) >>> 0;
+    const mask = bits === 0 ? 0 : ((~0 << (32 - bits)) >>> 0);
+    return ((ip & mask) >>> 0) === ((net & mask) >>> 0);
+}
+
+
 function classifyPacket(pkt, ruleLines) {
+    const host = String(pkt.host || '').replace(/^\[|\]$/g, '');
+    const isV4 = /^\d{1,3}(\.\d{1,3}){3}(:\d+)?$/.test(host);
+    const isV6 = !isV4 && host.indexOf(':') !== -1;
     for (let i = 0; i < ruleLines.length; i++) {
         const line = ruleLines[i];
         const parts = line.split(',');
@@ -276,8 +302,16 @@ function classifyPacket(pkt, ruleLines) {
             if (val === 'cn' && pkt.kind === 'cn') return { action, rule: line };
         } else if (type === 'GEOIP') {
             if (val === 'CN' && pkt.kind === 'ip_cn') return { action, rule: line };
-        } else if (type === 'IP-CIDR' || type === 'IP-CIDR6') {
-            if (pkt.kind === 'private') return { action, rule: line };
+        } else if (type === 'IP-CIDR') {
+            if (isV4 && matchIpv4Cidr(host, val)) return { action, rule: line };
+        } else if (type === 'IP-CIDR6') {
+            if (isV6) {
+                if (val === '::1/128' && (host === '::1' || host.indexOf('::1:') === 0)) return { action, rule: line };
+                if (val === 'fc00::/7' && /^f[cd][0-9a-f]{2}:/i.test(host)) return { action, rule: line };
+                if (val === 'fe80::/10' && /^fe[89ab][0-9a-f]:/i.test(host)) return { action, rule: line };
+            } else if (pkt.kind === 'private' && !isV4) {
+                return { action, rule: line };
+            }
         } else if (type === 'MATCH') {
             return { action, rule: line };
         }
@@ -1191,8 +1225,16 @@ function sanitizeProbeUrl(raw, selfHost) {
     try {
         const u = new URL(raw);
         if (u.protocol !== 'http:' && u.protocol !== 'https:') return DEFAULT_PROBE_URL;
-        const h = u.hostname.toLowerCase();
-        if (h === 'localhost' || (selfHost && h === selfHost.toLowerCase()) || h.startsWith('127.') || h.startsWith('10.') || h.startsWith('192.168.') || h.startsWith('169.254.') || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) {
+        const h = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+        const priv = ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10'];
+        if (
+            h === 'localhost' ||
+            (selfHost && h === selfHost.toLowerCase()) ||
+            priv.some((c) => matchIpv4Cidr(h, c)) ||
+            h === '::1' ||
+            /^f[cd][0-9a-f]{2}:/i.test(h) ||
+            /^fe[89ab][0-9a-f]:/i.test(h)
+        ) {
             return DEFAULT_PROBE_URL;
         }
         return u.toString();
@@ -1448,6 +1490,7 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
         pickStratifiedMasqueSlots.toString(),
         computeAwgParams.toString(),
         buildRuleSet.toString(),
+        matchIpv4Cidr.toString(),
         classifyPacket.toString(),
     ].join('\n');
 
@@ -1632,24 +1675,73 @@ var PUB = ${publicCfgJson};
 var $ = function(id){ return document.getElementById(id); };
 var cv = $('cv'), ctx = cv.getContext('2d');
 
-var PKT_SAMPLES = [
-  { kind: 'private', host: '192.168.1.1', proto: 'LAN' },
-  { kind: 'private', host: '10.0.0.18', proto: 'SSH' },
-  { kind: 'private', host: '100.64.0.9', proto: 'MESH' },
-  { kind: 'private', host: '127.0.0.1:7890', proto: 'LOCAL' },
-  { kind: 'foreign', host: 'github.com', proto: 'HTTPS' },
-  { kind: 'foreign', host: 'api.openai.com', proto: 'HTTPS' },
-  { kind: 'foreign', host: 'youtube.com', proto: 'QUIC' },
-  { kind: 'foreign', host: 'x.com', proto: 'TLS' },
-  { kind: 'foreign', host: 'wikipedia.org', proto: 'HTTPS' },
-  { kind: 'cn', host: 'bilibili.com', proto: 'HTTPS' },
-  { kind: 'cn', host: 'taobao.com', proto: 'HTTPS' },
-  { kind: 'cn', host: 'weixin.qq.com', proto: 'TLS' },
-  { kind: 'ip_cn', host: '223.5.5.5', proto: 'DNS' },
-  { kind: 'ad', host: 'ads.doubleclick.net', proto: 'TRACK' },
-  { kind: 'ad', host: 'pagead2.googlesyndication.com', proto: 'AD' },
-  { kind: 'ad', host: 'track.adservice.google.com', proto: 'BEACON' }
-];
+var PKT_DICT = {
+lanNames: ['nas', 'router', 'printer', 'homekit', 'pve', 'openwrt', 'jellyfin', 'ha'],
+cnSub: ['www', 'api', 'cdn', 'img', 'm', 'live', 'pay', 'static', 'auth', 'v2'],
+cnDom: ['bilibili.com', 'taobao.com', 'jd.com', 'qq.com', 'baidu.com', 'zhihu.com', 'douyin.com', 'weibo.com', '163.com', 'aliyun.com', 'mi.com', 'meituan.com', 'xiaohongshu.com', 'pinduoduo.com', 'ctrip.com', 'tsinghua.edu.cn', 'gov.cn'],
+cnDns: ['223.5.5.5', '223.6.6.6', '119.29.29.29', '114.114.114.114', '180.76.76.76', '1.2.4.8'],
+fgSub: ['api', 'cdn', 'docs', 'raw', 'cloud', 'dev', 'app', 'edge', 'media', 'sso'],
+fgDom: ['github.com', 'openai.com', 'anthropic.com', 'google.com', 'youtube.com', 'wikipedia.org', 'x.com', 'reddit.com', 'discord.com', 'telegram.org', 'netflix.com', 'spotify.com', 'cloudflare.com', 'npmjs.org', 'docker.com', 'huggingface.co', 'stackoverflow.com'],
+fgDns: ['1.1.1.1', '1.0.0.1', '8.8.8.8', '8.8.4.4', '9.9.9.9'],
+adSub: ['ads', 'track', 'pixel', 'metrics', 'telemetry', 'beacon', 'pagead', 'stat', 'log'],
+adDom: ['doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adservice.google.com', 'taboola.com', 'criteo.com', 'applovin.com', 'amazon-adsystem.com', 'adnxs.com', 'pubmatic.com', 'umeng.com'],
+ports: ['80', '443', '8443', '22', '53', '7890', '8080']
+};
+var recentHosts = [];
+
+function hex4(rng){
+var s = randInt(0, 65535, rng).toString(16);
+while (s.length < 4) s = '0' + s;
+return s;
+}
+
+function genDynamicPacket(allowedKinds, rng){
+for (var attempt = 0; attempt < 8; attempt++) {
+  var kind = allowedKinds[randInt(0, allowedKinds.length - 1, rng)];
+  var pkt = null;
+  if (kind === 'private') {
+    var mode = randInt(0, 7, rng);
+    if (mode === 0) pkt = { kind: 'private', host: '192.168.' + randInt(0, 255, rng) + '.' + randInt(1, 254, rng), proto: 'LAN' };
+    else if (mode === 1) pkt = { kind: 'private', host: '10.' + randInt(0, 255, rng) + '.' + randInt(0, 255, rng) + '.' + randInt(1, 254, rng), proto: 'SSH' };
+    else if (mode === 2) pkt = { kind: 'private', host: '172.' + randInt(16, 31, rng) + '.' + randInt(0, 255, rng) + '.' + randInt(1, 254, rng), proto: 'RFC1918' };
+    else if (mode === 3) pkt = { kind: 'private', host: '100.' + randInt(64, 127, rng) + '.' + randInt(0, 255, rng) + '.' + randInt(1, 254, rng), proto: 'CGNAT' };
+    else if (mode === 4) pkt = { kind: 'private', host: '127.0.0.' + randInt(1, 20, rng) + ':' + PKT_DICT.ports[randInt(5, 6, rng)], proto: 'LOCAL' };
+    else if (mode === 5) pkt = { kind: 'private', host: '169.254.' + randInt(1, 254, rng) + '.' + randInt(1, 254, rng), proto: 'LINKLOCAL' };
+    else if (mode === 6) pkt = { kind: 'private', host: (randInt(0, 1, rng) ? 'fd' : 'fc') + hex4(rng).slice(2) + ':' + hex4(rng) + '::1', proto: 'IPv6 LAN' };
+    else pkt = { kind: 'private', host: PKT_DICT.lanNames[randInt(0, PKT_DICT.lanNames.length - 1, rng)] + (randInt(0, 1, rng) ? '.lan' : '.local'), proto: 'mDNS' };
+  } else if (kind === 'foreign') {
+    var froll = randInt(0, 9, rng);
+    // 30% 概率刷出容易看走眼的网段边界陷阱 IP 或海外纯 IP DNS！
+    if (froll === 0) pkt = { kind: 'foreign', host: '172.' + (randInt(0, 1, rng) ? '32' : '15') + '.' + randInt(1, 254, rng) + '.' + randInt(1, 254, rng), proto: 'IP TRAP!' };
+    else if (froll === 1) pkt = { kind: 'foreign', host: '100.' + (randInt(0, 1, rng) ? '128' : '63') + '.' + randInt(1, 254, rng) + '.' + randInt(1, 254, rng), proto: 'IP TRAP!' };
+    else if (froll === 2) pkt = { kind: 'foreign', host: '192.' + (randInt(0, 1, rng) ? '169' : '167') + '.' + randInt(1, 254, rng) + '.' + randInt(1, 254, rng), proto: 'IP TRAP!' };
+    else if (froll === 3) pkt = { kind: 'foreign', host: PKT_DICT.fgDns[randInt(0, PKT_DICT.fgDns.length - 1, rng)] + ':53', proto: 'DoH/DNS' };
+    else {
+      var fs = PKT_DICT.fgSub[randInt(0, PKT_DICT.fgSub.length - 1, rng)];
+      var fd = PKT_DICT.fgDom[randInt(0, PKT_DICT.fgDom.length - 1, rng)];
+      var tag = randInt(0, 2, rng) === 0 ? (fs + '-' + randInt(1, 9, rng)) : fs;
+      pkt = { kind: 'foreign', host: tag + '.' + fd, proto: randInt(0, 2, rng) === 0 ? 'QUIC' : 'HTTPS' };
+    }
+  } else if (kind === 'cn') {
+    var cs = PKT_DICT.cnSub[randInt(0, PKT_DICT.cnSub.length - 1, rng)];
+    var cd = PKT_DICT.cnDom[randInt(0, PKT_DICT.cnDom.length - 1, rng)];
+    var ctag = randInt(0, 2, rng) === 0 ? (cs + '-' + randInt(1, 9, rng)) : cs;
+    pkt = { kind: 'cn', host: ctag + '.' + cd, proto: 'HTTPS' };
+  } else if (kind === 'ip_cn') {
+    pkt = { kind: 'ip_cn', host: PKT_DICT.cnDns[randInt(0, PKT_DICT.cnDns.length - 1, rng)] + (randInt(0, 1, rng) ? ':53' : ''), proto: 'CN DNS' };
+  } else {
+    var as = PKT_DICT.adSub[randInt(0, PKT_DICT.adSub.length - 1, rng)];
+    var ad = PKT_DICT.adDom[randInt(0, PKT_DICT.adDom.length - 1, rng)];
+    var atag = randInt(0, 2, rng) === 0 ? (as + '-' + randInt(10, 99, rng)) : as;
+    pkt = { kind: 'ad', host: atag + '.' + ad, proto: randInt(0, 1, rng) ? 'TRACK' : 'BEACON' };
+  }
+  if (recentHosts.indexOf(pkt.host) === -1 || attempt === 7) {
+    recentHosts.push(pkt.host);
+    if (recentHosts.length > 8) recentHosts.shift();
+    return pkt;
+  }
+}
+}
 
 var ACH_DEFS = [
   { id: 'first', icon: '🎯', name: '首战告捷' },
@@ -1819,7 +1911,7 @@ function buildDailyDeck(){
   for (var i = 0; i < 25; i++) {
     if (i > 0 && i % 6 === 0) deck.push({ kind: 'dpi', host: 'SCANNER PROBE', proto: 'ALERT', dpi: true, gold: false });
     else {
-      var p = PKT_SAMPLES[randInt(0, PKT_SAMPLES.length - 1, G.rng)];
+        var p = genDynamicPacket(['private', 'foreign', 'cn', 'ip_cn', 'ad'], G.rng);
       deck.push({ kind: p.kind, host: p.host, proto: p.proto, dpi: false, gold: i % 8 === 3 });
     }
   }
@@ -1845,12 +1937,10 @@ function spawnPkt(){
   if (isDpi) {
     G.pkt = { kind: 'dpi', host: 'SCANNER PROBE', proto: 'ALERT', dpi: true, gold: false, y: 24, speed: 66 + Math.min(72, G.combo * 3.5) };
   } else {
-    var pool = PKT_SAMPLES.filter(function(p){
-      if (G.stage === 1) return p.kind === 'private' || p.kind === 'foreign';
-      if (G.stage === 2) return p.kind !== 'ad';
-      return true;
-    });
-    var pick = shuffle(pool.slice(), G.rng)[randInt(0, pool.length - 1, G.rng)];
+    var kinds = G.stage === 1
+      ? ['private', 'foreign']
+     : (G.stage === 2 ? ['private', 'foreign', 'cn', 'ip_cn'] : ['private', 'foreign', 'cn', 'ip_cn', 'ad']);
+    var pick = genDynamicPacket(kinds, G.rng);
     var gold = G.rng() < 0.12;
     var baseSpd = (G.mode === 'rush' ? 68 : 54) + (G.stage - 1) * 14 + Math.min(88, G.combo * 3.2);
     G.pkt = { kind: pick.kind, host: pick.host, proto: gold ? 'PRIORITY' : pick.proto, dpi: false, gold: gold, y: 24, speed: gold ? baseSpd * 1.15 : baseSpd };
@@ -1868,6 +1958,7 @@ function addFloat(x, y, txt, col){ G.texts.push({ x: x, y: y, txt: txt, col: col
 function spawnBeam(tx, col){ G.beams.push({ x1: cv.width / 2, y1: cv.height - 56, x2: tx, y2: cv.height - 10, color: col, life: 1 }); }
 
 function startGame(){
+  recentHosts = [];
   ensureAudio(); initEngine();
   G.running = true; G.score = 0; G.combo = 0; G.maxCombo = 0; G.lives = 3; G.timeLeft = 60;
   G.overdrive = false; G.floodLeft = 0; G.okCount = 0; G.missCount = 0; G.reactSum = 0;
