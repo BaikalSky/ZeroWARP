@@ -1461,8 +1461,22 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
         mqIps: MASQUE_IPS,
         mqPrio: MASQUE_PORTS_PRIORITY,
         mqSec: MASQUE_PORTS_SECONDARY,
-        allowDefaultHint: !isCustomAdminPath,
     });
+
+    const defaultHintScript = isCustomAdminPath ? '' : `
+    (function(){
+      var clicks = 0, clickT = null;
+      $('verDot').addEventListener('click', function(){
+        clicks += 1; clearTimeout(clickT); clickT = setTimeout(function(){ clicks = 0; }, 900);
+        if (clicks >= 3) window.location.href = '/admin';
+         });
+      document.addEventListener('keydown', function(e){
+        if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
+          e.preventDefault();
+          window.location.href = '/admin';
+        }
+      });
+    })();`;
 
     return `<!doctype html>
 <html lang="zh-CN">
@@ -2084,9 +2098,6 @@ $('stageBox').addEventListener('touchend', function(e){
 }, { passive: true });
 
 document.addEventListener('keydown', function(e){
-  if (PUB.allowDefaultHint && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'l') {
-    window.location.href = '/admin'; return;
-  }
   if (!G.running) {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startGame(); }
     return;
@@ -2098,13 +2109,7 @@ document.addEventListener('keydown', function(e){
   else if (e.key === ' ' || e.key === 'ArrowUp') { e.preventDefault(); fireShield(); }
 });
 
-if (PUB.allowDefaultHint) {
-  var clicks = 0, clickT = null;
-  $('verDot').addEventListener('click', function(){
-    clicks += 1; clearTimeout(clickT); clickT = setTimeout(function(){ clicks = 0; }, 900);
-    if (clicks >= 3) window.location.href = '/admin';
-  });
-}
+${defaultHintScript}
 
 $('btnSound').textContent = store.sound ? '🔊 音效开' : '🔇 已静音';
 initEngine(); draw();
