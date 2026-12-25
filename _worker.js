@@ -1765,20 +1765,23 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
     pickStratifiedMasqueSlots.toString(),
     computeAwgParams.toString(),
     buildRuleSet.toString(),
-    ...(typeof matchIpv4Cidr === 'function' ? [matchIpv4Cidr.toString()] : []),
+    matchIpv4Cidr.toString(),
+    expandIpv6.toString(),
     classifyPacket.toString(),
   ].join('\n');
 
   const publicCfgJson = JSON.stringify({
     seed: publicSeed,
-    today: new Date().toISOString().slice(0, 10),
     version: APP_VERSION,
     wgCidrs: WG_CIDRS,
+    wgV6Prefixes: WG_V6_PREFIXES,
     wgPrio: WG_PORTS_PRIORITY,
     wgSec: WG_PORTS_SECONDARY,
     mqIps: MASQUE_IPS,
+    mqV6Ips: MASQUE_V6_IPS,
     mqPrio: MASQUE_PORTS_PRIORITY,
     mqSec: MASQUE_PORTS_SECONDARY,
+    mqSnis: MASQUE_SNIS,
   });
 
   const defaultHintScript = isCustomAdminPath ? '' : `
@@ -1819,10 +1822,9 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
   .top-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .pill{font-family:ui-monospace,monospace;font-size:11px;padding:4px 10px;border-radius:999px;background:rgba(13,20,38,0.88);border:1px solid var(--line);color:var(--muted)}
   .pill strong{color:var(--cyan)}
-  .bar-row{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center}
-  .seg{display:flex;gap:5px;flex:1;min-width:220px}
-  .seg.narrow{flex:0 0 auto;min-width:auto}
-  .seg-btn{flex:1;padding:8px 10px;font-size:12px;font-weight:700;border-radius:10px;background:rgba(13,20,38,0.82);color:var(--muted);border:1px solid var(--line);cursor:pointer;transition:all .15s;white-space:nowrap}
+  .bar-row{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+  .seg{display:flex;gap:5px;flex:0 0 auto}
+  .seg-btn{padding:7px 14px;font-size:12px;font-weight:700;border-radius:10px;background:rgba(13,20,38,0.82);color:var(--muted);border:1px solid var(--line);cursor:pointer;transition:all .15s;white-space:nowrap}
   .seg-btn.active{background:linear-gradient(135deg,rgba(56,189,248,0.22),rgba(129,140,248,0.22));color:#e0f2fe;border-color:rgba(56,189,248,0.55)}
   .seg-btn.hard.active{background:linear-gradient(135deg,rgba(245,158,11,0.22),rgba(244,63,94,0.22));color:#fde68a;border-color:rgba(245,158,11,0.55)}
   .grid{display:grid;grid-template-columns:1.6fr 1fr;gap:14px;align-items:start}
@@ -1862,12 +1864,13 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
   .rule-item{font-family:ui-monospace,monospace;font-size:10.5px;padding:4px 8px;border-radius:7px;background:rgba(5,8,18,0.55);border:1px solid var(--line);color:var(--muted);transition:all .14s}
   .rule-item.hit{border-color:var(--cyan);background:rgba(56,189,248,0.16);color:#e0f2fe}
   .node-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
-  .node{font-family:ui-monospace,monospace;font-size:10px;padding:6px 7px;border-radius:8px;background:rgba(5,8,18,0.55);border:1px solid var(--line);color:var(--muted);transition:all .16s}
+  .node{font-family:ui-monospace,monospace;font-size:10px;padding:6px 7px;border-radius:8px;background:rgba(5,8,18,0.55);border:1px solid var(--line);color:var(--muted);transition:all .16s;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .node.prio{border-color:rgba(56,189,248,0.34)}
+  .node.v6{border-color:rgba(192,132,252,0.42)}
   .node.active{border-color:var(--cyan);background:rgba(56,189,248,0.22);color:#fff;transform:scale(1.03)}
   .node-bar{height:3px;border-radius:99px;background:rgba(148,163,184,0.16);margin-top:4px;overflow:hidden}
   .node-bar i{display:block;height:100%;background:linear-gradient(90deg,var(--green),var(--cyan));width:10%;transition:width .2s}
-  .ach-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:10px}
+  .ach-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:10px}
   .ach{font-size:10px;text-align:center;padding:5px 3px;border-radius:8px;border:1px solid var(--line);background:rgba(5,8,18,0.5);color:var(--dim)}
   .ach.on{border-color:rgba(245,158,11,0.55);background:rgba(245,158,11,0.14);color:#fde68a}
   .engine-tag{font-family:ui-monospace,monospace;font-size:10px;color:var(--dim);padding:6px 8px;border-radius:8px;background:rgba(5,8,18,0.5);border:1px dashed var(--line)}
@@ -1883,7 +1886,7 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
       <div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
       <div>
         <h1 class="title">PacketPulse · 路由脉冲</h1>
-        <div class="sub">看图标就能秒上手 · 也可切换「硬核模式」挑战真实网段</div>
+        <div class="sub">直连 ZeroWARP 双栈路由内核 · 11 个核心算法实时同步驱动</div>
       </div>
     </div>
     <div class="top-right">
@@ -1895,12 +1898,8 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
   <div class="grid">
     <section class="panel">
       <div class="bar-row">
+        <span class="pill">⚡ 街机闯关 · 唯一模式</span>
         <div class="seg">
-          <button id="modeArcade" class="seg-btn active" onclick="setMode('arcade')">⚡ 街机闯关</button>
-          <button id="modeRush" class="seg-btn" onclick="setMode('rush')">⏱️ 60秒竞速</button>
-          <button id="modeDaily" class="seg-btn" onclick="setMode('daily')">🧩 每日挑战</button>
-        </div>
-        <div class="seg narrow">
           <button id="diffEasy" class="seg-btn active" onclick="setDiff('easy')">🐣 轻松图标</button>
           <button id="diffHard" class="seg-btn hard" onclick="setDiff('hard')">🧠 硬核 ×1.5</button>
         </div>
@@ -1911,7 +1910,7 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
         <div class="kpi"><div class="k">最高</div><div class="v" id="hBest">0</div></div>
         <div class="kpi"><div class="k">连击</div><div class="v" id="hCombo" style="color:var(--green)">0</div></div>
         <div class="kpi"><div class="k">干扰盾</div><div class="v" id="hShield" style="color:var(--amber)">0</div></div>
-        <div class="kpi"><div class="k" id="kLives">生命</div><div class="v" id="hLives" style="color:var(--rose)">♥♥♥♥</div></div>
+        <div class="kpi"><div class="k">生命</div><div class="v" id="hLives" style="color:var(--rose)">♥♥♥♥</div></div>
       </div>
       <div class="fever-wrap"><div id="feverBar" class="fever-fill"></div></div>
 
@@ -1919,10 +1918,10 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
         <canvas id="cv" width="620" height="350"></canvas>
         <div id="waveBanner" class="wave-banner hide">干扰波来袭！</div>
         <div id="overlay" class="overlay">
-          <h2 id="ovTitle">3 秒就能玩会的小游戏</h2>
-          <p id="ovDesc">把掉下来的信号卡片送进对应颜色的出口就好：</p>
+          <h2 id="ovTitle">PacketPulse · 路由闯关</h2>
+          <p id="ovDesc">把掉下来的信号卡片送进对应出口，实时体验真实 IPv4/IPv6 分流规则：</p>
           <div class="guide-row">
-            <span class="g-chip" style="border-color:rgba(34,197,94,0.45);color:#86efac">🏠🇨🇳 家里/国内 → 绿</span>
+            <span class="g-chip" style="border-color:rgba(34,197,94,0.45);color:#86efac">🏠🇨🇳 局域网/国内 → 绿</span>
             <span class="g-chip" style="border-color:rgba(56,189,248,0.45);color:#7dd3fc">🌍 海外网站 → 蓝</span>
             <span class="g-chip" style="border-color:rgba(244,63,94,0.45);color:#fda4af">🚫 弹窗广告 → 红</span>
             <span class="g-chip" style="border-color:rgba(245,158,11,0.45);color:#fcd34d">⚡ 干扰波 → 黄盾</span>
@@ -1949,21 +1948,21 @@ function buildGameHtml(publicSeed, isCustomAdminPath) {
       <div class="side-title"><span>底层真实分流规则</span><span id="stagePill" class="pill">Stage 1</span></div>
       <ul id="ruleList" class="rule-list"></ul>
 
-      <div class="side-title"><span>活跃隧道节点池</span><span class="pill" id="awgPill">SHIELD -</span></div>
+      <div class="side-title"><span>双栈隧道节点池 (IPv4/v6)</span><span class="pill" id="awgPill">AWG -</span></div>
       <div id="nodeGrid" class="node-grid"></div>
 
-      <div class="side-title"><span>成就徽章</span><span class="pill" id="achCount">0/8</span></div>
+      <div class="side-title"><span>成就徽章</span><span class="pill" id="achCount">0/6</span></div>
       <div id="achGrid" class="ach-grid"></div>
 
-      <div id="engineTag" class="engine-tag">Kernel Sync: ready</div>
+      <div id="engineTag" class="engine-tag">Kernel Sync: 11 pure functions active</div>
     </aside>
   </div>
 
-  <div class="footer">PacketPulse <span id="verDot">v${APP_VERSION}</span> · Zero External Assets · Real Routing Kernel Inside</div>
+  <div class="footer">PacketPulse <span id="verDot">v${APP_VERSION}</span> · Zero External Assets · Unified ZeroWARP Kernel</div>
 </div>
 
 <script>
-// ===== 与 Worker 后端共享的纯函数（单一真相源） =====
+// ===== 与 Worker 后端完全共享的 11 个纯函数（单一真相源） =====
 ${sharedEngineSrc}
 
 var PUB = ${publicCfgJson};
@@ -1974,34 +1973,33 @@ var PKT_DICT = {
   lan: [
     ['客厅路由器', '192.168.1.1'],
     ['书房 NAS 网盘', '192.168.31.20'],
-    ['家里打印机', '192.168.0.88'],
     ['智能家居中枢', '10.0.0.12'],
     ['局域网虚拟机', '172.16.8.15'],
     ['异地组网设备', '100.64.0.9'],
     ['本机本地服务', '127.0.0.1:7890'],
-    ['路由器后台', 'router.local']
+    ['IPv6 本地回环', '::1'],
+    ['IPv6 私有网段', 'fc00::12'],
+    ['IPv6 链路本地', 'fe80::1a2b']
   ],
   cn: [
     ['B站视频', 'bilibili.com'], ['淘宝购物', 'taobao.com'], ['京东商城', 'jd.com'],
     ['微信消息', 'weixin.qq.com'], ['百度搜索', 'baidu.com'], ['知乎问答', 'zhihu.com'],
-    ['抖音视频', 'douyin.com'], ['微博热搜', 'weibo.com'], ['阿里云盘', 'aliyun.com'],
-    ['美团外卖', 'meituan.com'], ['小红书', 'xiaohongshu.com'], ['拼多多', 'pinduoduo.com']
+    ['抖音视频', 'douyin.com'], ['阿里云盘', 'aliyun.com'], ['美团外卖', 'meituan.com']
   ],
   cnDns: ['223.5.5.5', '223.6.6.6', '119.29.29.29', '114.114.114.114'],
   fg: [
     ['GitHub 代码', 'github.com'], ['ChatGPT 助手', 'openai.com'], ['YouTube 视频', 'youtube.com'],
     ['Google 搜索', 'google.com'], ['X 动态', 'x.com'], ['Reddit 社区', 'reddit.com'],
-    ['Discord 语音', 'discord.com'], ['维基百科', 'wikipedia.org'], ['Netflix 剧集', 'netflix.com'],
-    ['Spotify 音乐', 'spotify.com'], ['Docker 镜像', 'docker.com']
+    ['Discord 语音', 'discord.com'], ['维基百科', 'wikipedia.org'], ['Docker 镜像', 'docker.com']
   ],
   fgDns: ['1.1.1.1', '8.8.8.8', '9.9.9.9'],
   ad: [
     ['弹窗推广', 'doubleclick.net'], ['追踪信标', 'googlesyndication.com'],
     ['广告联盟', 'googleadservices.com'], ['统计脚本', 'adservice.google.com'],
-    ['信息流广告', 'taboola.com'], ['横幅广告', 'criteo.com'], ['行为埋点', 'umeng.com']
+    ['信息流广告', 'taboola.com'], ['横幅广告', 'criteo.com']
   ],
-  sub: ['www', 'api', 'cdn', 'm', 'img', 'app', 'live', 'edge'],
-  adSub: ['ads', 'track', 'pixel', 'beacon', 'stat', 'log']
+  sub: ['www', 'api', 'cdn', 'm', 'img', 'app', 'edge'],
+  adSub: ['ads', 'track', 'pixel', 'beacon', 'stat']
 };
 
 var ACH_DEFS = [
@@ -2010,14 +2008,12 @@ var ACH_DEFS = [
   { id: 'fever', icon: '⚡', name: '狂热模式' },
   { id: 'shield3', icon: '🛡️', name: '护盾大师' },
   { id: 'nohit3', icon: '💎', name: '零漏防线' },
-  { id: 'rush400', icon: '⏱️', name: '极速先锋' },
-  { id: 'daily', icon: '🧩', name: '每日通关' },
   { id: 'hard', icon: '🧠', name: '硬核玩家' }
 ];
 
 var store = { best: {}, ach: {}, totalOk: 0, sound: true, diff: 'easy' };
 try {
-  var saved = JSON.parse(localStorage.getItem('pp_state_v2') || '{}');
+  var saved = JSON.parse(localStorage.getItem('pp_state_v3') || '{}');
   if (saved && typeof saved === 'object') {
     store.best = saved.best || {}; store.ach = saved.ach || {};
     store.totalOk = saved.totalOk || 0;
@@ -2025,7 +2021,7 @@ try {
     if (saved.diff === 'hard' || saved.diff === 'easy') store.diff = saved.diff;
   }
 } catch(e) {}
-function saveStore(){ try { localStorage.setItem('pp_state_v2', JSON.stringify(store)); } catch(e) {} }
+function saveStore(){ try { localStorage.setItem('pp_state_v3', JSON.stringify(store)); } catch(e) {} }
 
 var audioCtx = null;
 function ensureAudio(){
@@ -2045,12 +2041,11 @@ function beep(freq, dur, type, vol, endFreq){
 function toggleSound(){ store.sound = !store.sound; saveStore(); $('btnSound').textContent = store.sound ? '🔊 音效开' : '🔇 已静音'; }
 
 var G = {
-  mode: 'arcade', diff: store.diff, running: false, score: 0, combo: 0, maxCombo: 0,
-  lives: 4, timeLeft: 60, shield: 0, maxShield: 5, baseShield: 5, overdrive: false, stage: 1,
-  rulesMode: 'minimal', adBlock: false, rules: [], rng: null,
+  diff: store.diff, running: false, score: 0, combo: 0, maxCombo: 0,
+  lives: 4, shield: 0, maxShield: 5, baseShield: 5, overdrive: false, stage: 1,
+  rulesMode: 'cn', adBlock: false, rules: [], rng: null,
   allSlots: [], slotLoad: [], pkt: null, pktBorn: 0, floodLeft: 0, tutLeft: 0, pauseUntil: 0,
-  dailyIdx: 0, dailyDeck: [], dailyEmoji: [], recent: [],
-  okCount: 0, missCount: 0, reactSum: 0, deflectCount: 0, errByKind: {},
+  recent: [], okCount: 0, missCount: 0, reactSum: 0, deflectCount: 0, errByKind: {},
   beams: [], parts: [], texts: [], lastTs: 0, raf: 0, flashRule: '', shake: 0, lastShare: ''
 };
 
@@ -2060,15 +2055,6 @@ function rRect(x, y, w, h, r){
   ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 
-function setMode(m){
-  if (G.running) return; G.mode = m;
-  ['arcade','rush','daily'].forEach(function(k){
-    $(k === 'arcade' ? 'modeArcade' : (k === 'rush' ? 'modeRush' : 'modeDaily')).classList.toggle('active', k === m);
-  });
-  $('kLives').textContent = m === 'rush' ? '倒计时' : (m === 'daily' ? '进度' : '生命');
-  initEngine(); draw();
-}
-
 function setDiff(d){
   if (G.running) return; G.diff = d; store.diff = d; saveStore();
   $('diffEasy').classList.toggle('active', d === 'easy');
@@ -2076,7 +2062,7 @@ function setDiff(d){
   initEngine(); draw();
 }
 
-function bestKey(){ return G.mode + '_' + G.diff; }
+function bestKey(){ return 'arcade_' + G.diff; }
 
 function genPacket(allowedKinds, rng){
   for (var a = 0; a < 8; a++) {
@@ -2089,7 +2075,7 @@ function genPacket(allowedKinds, rng){
       else if (h === '10.0.0.12') h = '10.' + randInt(0, 20, rng) + '.0.' + randInt(1, 254, rng);
       else if (h === '172.16.8.15') h = '172.' + randInt(16, 31, rng) + '.' + randInt(1, 50, rng) + '.' + randInt(1, 254, rng);
       else if (h === '100.64.0.9') h = '100.' + randInt(64, 127, rng) + '.0.' + randInt(1, 254, rng);
-      pkt = { kind: 'private', friendly: item[0], icon: '🏠', host: h, proto: 'LAN' };
+      pkt = { kind: 'private', friendly: item[0], icon: '🏠', host: h, proto: h.indexOf(':') !== -1 ? 'IPv6 LAN' : 'LAN' };
     } else if (kind === 'cn') {
       var cn = PKT_DICT.cn[randInt(0, PKT_DICT.cn.length - 1, rng)];
       var cs = PKT_DICT.sub[randInt(0, PKT_DICT.sub.length - 1, rng)];
@@ -2108,6 +2094,8 @@ function genPacket(allowedKinds, rng){
         pkt = { kind: 'foreign', friendly: '海外公网 IP', icon: '🌍', host: '100.' + (randInt(0, 1, rng) ? '128' : '63') + '.' + randInt(1, 250, rng) + '.' + randInt(1, 250, rng), proto: 'TRAP' };
       } else if (r === 2) {
         pkt = { kind: 'foreign', friendly: '海外加密 DNS', icon: '🌍', host: PKT_DICT.fgDns[randInt(0, PKT_DICT.fgDns.length - 1, rng)] + ':53', proto: 'DNS' };
+      } else if (r === 3 && PUB.mqV6Ips && PUB.mqV6Ips.length) {
+        pkt = { kind: 'foreign', friendly: '海外 IPv6 站点', icon: '🌍', host: PUB.mqV6Ips[randInt(0, PUB.mqV6Ips.length - 1, rng)], proto: 'IPv6' };
       } else {
         var fg = PKT_DICT.fg[randInt(0, PKT_DICT.fg.length - 1, rng)];
         var fs = PKT_DICT.sub[randInt(0, PKT_DICT.sub.length - 1, rng)];
@@ -2139,21 +2127,29 @@ function applyGuideForCurrent(){
 }
 
 function initEngine(){
-  var seedStr = G.mode === 'daily' ? ('daily-' + PUB.today) : PUB.seed;
-  var h = fnv1a32(seedStr);
+  var h = fnv1a32(PUB.seed);
   G.rng = mulberry32(h);
-  G.allSlots = pickStratifiedWgSlots(PUB.wgCidrs, PUB.wgPrio, PUB.wgSec, 4, G.rng)
-    .concat(pickStratifiedMasqueSlots(PUB.mqIps, PUB.mqPrio, PUB.mqSec, 4, G.rng));
+  var wgSlots = pickStratifiedWgSlots(PUB.wgCidrs, PUB.wgPrio, PUB.wgSec, 3, G.rng);
+  var mqSlots = pickStratifiedMasqueSlots(PUB.mqIps, PUB.mqPrio, PUB.mqSec, 3, G.rng);
+  var v6Wg = PUB.wgV6Prefixes.length ? [{
+    host: PUB.wgV6Prefixes[0] + ':' + randInt(0, 65535, G.rng).toString(16) + '::' + randInt(1, 65534, G.rng).toString(16),
+    port: PUB.wgPrio[0], tier: 'priority', proto: 'AWG6', v6: true
+  }] : [];
+  var v6Mq = PUB.mqV6Ips.length ? [{
+    host: PUB.mqV6Ips[randInt(0, PUB.mqV6Ips.length - 1, G.rng)],
+    port: PUB.mqPrio[0], tier: 'priority', proto: 'MQ6', v6: true
+  }] : [];
+  G.allSlots = wgSlots.concat(v6Wg, mqSlots, v6Mq);
   G.slotLoad = G.allSlots.map(function(_, i){ return 15 + (h >>> (i * 2)) % 25; });
   var awg = computeAwgParams([h & 255, (h >>> 8) & 255, (h >>> 16) & 255], 'balanced');
   G.baseShield = awg ? awg.jc : 4;
   G.maxShield = G.baseShield; G.shield = G.baseShield;
-  $('seedLabel').textContent = (G.mode === 'daily' ? PUB.today : PUB.seed.slice(-6)) + ' · ' + h.toString(16).slice(0, 6);
-  $('awgPill').textContent = 'jc=' + G.baseShield;
+  $('seedLabel').textContent = PUB.seed.slice(-6) + ' · ' + h.toString(16).slice(0, 6);
+  $('awgPill').textContent = awg ? ('jc=' + awg.jc + ' ' + awg.jmin + '-' + awg.jmax) : 'AWG off';
   $('diffEasy').classList.toggle('active', G.diff === 'easy');
   $('diffHard').classList.toggle('active', G.diff === 'hard');
   renderSlots(-1); renderAch();
-  applyStageRules(G.mode === 'arcade' ? 1 : 3);
+  applyStageRules(1);
   updateHud();
 }
 
@@ -2184,7 +2180,7 @@ function applyStageRules(st){
   var ul = $('ruleList'); ul.textContent = '';
   for (var i = 0; i < G.rules.length; i++) {
     var line = G.rules[i];
-    if (line.indexOf('IP-CIDR') === 0 && line !== 'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve') continue;
+    if (line.indexOf('IP-CIDR') === 0 && line !== 'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve' && line !== 'IP-CIDR6,fc00::/7,DIRECT,no-resolve') continue;
     var li = document.createElement('li');
     li.className = 'rule-item' + (line === G.flashRule ? ' hit' : '');
     li.textContent = line.replace('🚀 节点选择', 'TUNNEL').replace('🛡️ 广告拦截', 'BLOCK');
@@ -2197,9 +2193,13 @@ function renderSlots(activeIdx){
   for (var i = 0; i < G.allSlots.length; i++) {
     var s = G.allSlots[i];
     var d = document.createElement('div');
-    d.className = 'node' + (s.tier === 'priority' ? ' prio' : '') + (i === activeIdx ? ' active' : '');
+    d.className = 'node' + (s.tier === 'priority' ? ' prio' : '') + (s.v6 ? ' v6' : '') + (i === activeIdx ? ' active' : '');
     var t1 = document.createElement('div');
-    t1.textContent = (s.tier === 'priority' ? '⚡ ' : '• ') + (s.proto === 'AWG' ? '主干 ' : '极速 ') + s.host.split('.').slice(-2).join('.') + ':' + s.port;
+    var label = s.v6
+      ? ((s.proto === 'AWG6' ? 'WG6 ' : 'MQ6 ') + s.host.split(':').pop() + ':' + s.port)
+      : ((s.proto === 'AWG' ? 'AWG ' : 'MQ ') + s.host.split('.').slice(-2).join('.') + ':' + s.port);
+    t1.textContent = (s.tier === 'priority' ? '⚡ ' : '• ') + label;
+    t1.title = s.host + ':' + s.port + (PUB.mqSnis && s.proto.indexOf('MQ') === 0 ? ' (SNI: ' + PUB.mqSnis[0] + ')' : '');
     var bar = document.createElement('div'); bar.className = 'node-bar';
     var fill = document.createElement('i'); fill.style.width = Math.min(100, G.slotLoad[i] || 15) + '%';
     bar.appendChild(fill); d.appendChild(t1); d.appendChild(bar); box.appendChild(d);
@@ -2213,32 +2213,12 @@ function updateHud(){
   $('hBest').textContent = String(store.best[bestKey()] || 0);
   $('hCombo').textContent = G.overdrive ? (G.combo + ' ×2') : String(G.combo);
   $('hShield').textContent = G.shield + '/' + G.maxShield;
-  if (G.mode === 'rush') $('hLives').textContent = Math.max(0, Math.ceil(G.timeLeft)) + 's';
-  else if (G.mode === 'daily') $('hLives').textContent = G.dailyIdx + '/25';
-  else $('hLives').textContent = G.lives > 0 ? Array(G.lives + 1).join('♥') : '0';
+  $('hLives').textContent = G.lives > 0 ? Array(G.lives + 1).join('♥') : '0';
   $('feverBar').style.width = Math.min(100, G.combo * 10) + '%';
   document.body.classList.toggle('overdrive', G.overdrive);
 }
 
-function buildDailyDeck(){
-  var deck = [];
-  for (var i = 0; i < 25; i++) {
-    if (i > 0 && i % 7 === 0) deck.push({ kind: 'dpi', friendly: '干扰探测波', icon: '⚡', host: 'SCANNER PROBE', proto: 'WAVE', dpi: true, gold: false });
-    else {
-      var p = genPacket(['private', 'cn', 'ip_cn', 'foreign', 'ad'], G.rng);
-      p.dpi = false; p.gold = (i % 8 === 3); deck.push(p);
-    }
-  }
-  return deck;
-}
-
 function spawnPkt(){
-  if (G.mode === 'daily') {
-    if (G.dailyIdx >= 25) { endGame(true); return; }
-    var dp = G.dailyDeck[G.dailyIdx];
-    G.pkt = { kind: dp.kind, friendly: dp.friendly, icon: dp.icon, host: dp.host, proto: dp.proto, dpi: dp.dpi, gold: dp.gold, y: 30, speed: (G.diff === 'easy' ? 46 : 64) + G.dailyIdx * 2 };
-    G.pktBorn = performance.now(); applyGuideForCurrent(); return;
-  }
   if (G.floodLeft > 0) {
     G.floodLeft -= 1;
     $('waveBanner').textContent = '干扰波来袭！剩余 ' + (G.floodLeft + 1);
@@ -2248,7 +2228,7 @@ function spawnPkt(){
   }
   $('waveBanner').classList.add('hide');
   var isDpi = G.stage >= 3 && G.rng() < 0.16;
-  var base = (G.diff === 'easy' ? 38 : 54) + (G.mode === 'rush' ? 10 : 0) + (G.stage - 1) * 9 + Math.min(60, G.combo * 2.4);
+  var base = (G.diff === 'easy' ? 38 : 54) + (G.stage - 1) * 9 + Math.min(60, G.combo * 2.4);
   if (G.tutLeft > 0 && G.diff === 'easy') base = 32;
   if (isDpi) {
     G.pkt = { kind: 'dpi', friendly: '干扰探测波', icon: '⚡', host: 'SCANNER PROBE', proto: 'ALERT', dpi: true, gold: false, y: 30, speed: base };
@@ -2273,17 +2253,16 @@ function spawnBeam(tx, col){ G.beams.push({ x1: cv.width / 2, y1: cv.height - 56
 
 function startGame(){
   ensureAudio(); initEngine();
-  G.running = true; G.score = 0; G.combo = 0; G.maxCombo = 0; G.lives = 4; G.timeLeft = 60;
-  G.overdrive = false; G.floodLeft = 0; G.tutLeft = (G.diff === 'easy' && G.mode === 'arcade') ? 4 : 0;
+  G.running = true; G.score = 0; G.combo = 0; G.maxCombo = 0; G.lives = 4;
+  G.overdrive = false; G.floodLeft = 0; G.tutLeft = (G.diff === 'easy') ? 4 : 0;
   G.pauseUntil = 0; G.recent = [];
   G.okCount = 0; G.missCount = 0; G.reactSum = 0; G.deflectCount = 0; G.errByKind = {};
-  G.beams = []; G.parts = []; G.texts = []; G.flashRule = ''; G.shake = 0; G.dailyIdx = 0; G.dailyEmoji = [];
-  if (G.mode === 'daily') { G.dailyDeck = buildDailyDeck(); G.maxShield = Math.max(G.baseShield, 5); G.shield = G.maxShield; }
+  G.beams = []; G.parts = []; G.texts = []; G.flashRule = ''; G.shake = 0;
   if (G.diff === 'hard') unlockAch('hard');
   $('overlay').classList.add('hide'); $('ovStats').classList.add('hide'); $('shareBtn').classList.add('hide');
   ['bDirect','bWarp','bReject','bShield'].forEach(function(id){ $(id).disabled = false; });
   updateHud(); spawnPkt(); beep(440, 0.08, 'sine', 0.06, 660);
-  setFeed(G.diff === 'easy' ? '跟着发光按钮或看卡片图标点就好！' : '硬核模式：纯地址挑战，得分 ×1.5', 'var(--cyan)');
+  setFeed(G.diff === 'easy' ? '跟着发光按钮或看卡片图标点就好！' : '硬核模式：纯地址挑战（含 IPv6），得分 ×1.5', 'var(--cyan)');
   G.lastTs = performance.now(); cancelAnimationFrame(G.raf); G.raf = requestAnimationFrame(loop);
 }
 
@@ -2291,12 +2270,10 @@ function addScore(pts){
   G.score += pts;
   var bk = bestKey();
   if (G.score > (store.best[bk] || 0)) { store.best[bk] = G.score; saveStore(); }
-  if (G.mode === 'arcade') {
-    var tgt = G.score >= 150 ? 3 : (G.score >= 60 ? 2 : 1);
-    if (tgt !== G.stage) {
-      applyStageRules(tgt); beep(523, 0.14, 'triangle', 0.07, 784);
-      addFloat(cv.width / 2, 105, tgt === 2 ? '新关卡：解锁丢广告 🗑️' : '新关卡：解锁干扰波 🛡️', '#f59e0b');
-    }
+  var tgt = G.score >= 150 ? 3 : (G.score >= 60 ? 2 : 1);
+  if (tgt !== G.stage) {
+    applyStageRules(tgt); beep(523, 0.14, 'triangle', 0.07, 784);
+    addFloat(cv.width / 2, 105, tgt === 2 ? '新关卡：解锁丢广告 🗑️' : '新关卡：解锁干扰波 🛡️', '#f59e0b');
   }
 }
 
@@ -2308,21 +2285,13 @@ function handleMiss(reason, kind){
   if (kind) G.errByKind[kind] = (G.errByKind[kind] || 0) + 1;
   beep(200, 0.16, 'sawtooth', 0.06, 95);
   burst(cv.width / 2, G.pkt ? G.pkt.y : 160, '#f43f5e', 12);
-  if (G.mode === 'daily') { G.dailyEmoji.push('🟥'); G.dailyIdx += 1; }
   setFeed('✗ ' + reason, 'var(--rose)');
   G.pkt = null; G.pauseUntil = performance.now() + 620;
-  if (G.mode === 'rush') {
-    G.timeLeft = Math.max(0, G.timeLeft - 3); addFloat(cv.width / 2, 130, '-3s', '#f43f5e'); updateHud();
-    if (G.timeLeft <= 0) endGame(true);
-  } else if (G.mode === 'daily') {
-    updateHud();
-  } else {
-    G.lives -= 1; updateHud();
-    if (G.lives <= 0) endGame(false);
-  }
+  G.lives -= 1; updateHud();
+  if (G.lives <= 0) endGame();
 }
 
-function onSuccess(label, col, bonusPts, emoji, idxForSlot){
+function onSuccess(label, col, bonusPts, idxForSlot){
   var react = Math.round(performance.now() - G.pktBorn);
   G.reactSum += react; G.okCount += 1; store.totalOk += 1; G.combo += 1;
   if (G.tutLeft > 0) G.tutLeft -= 1;
@@ -2332,9 +2301,8 @@ function onSuccess(label, col, bonusPts, emoji, idxForSlot){
     beep(523, 0.25, 'triangle', 0.09, 1046); addFloat(cv.width / 2, 95, '狂热双倍 ×2!', '#c084fc'); unlockAch('fever');
   }
   if (G.combo >= 10) unlockAch('combo10');
-  if (G.mode === 'arcade' && G.stage >= 3 && G.missCount === 0) unlockAch('nohit3');
+  if (G.stage >= 3 && G.missCount === 0) unlockAch('nohit3');
   if (G.combo % 5 === 0 && G.shield < G.maxShield) { G.shield += 1; addFloat(cv.width / 2, 148, '+1 干扰盾', '#fcd34d'); }
-  if (G.mode === 'daily') { G.dailyEmoji.push(emoji); G.dailyIdx += 1; }
 
   var mult = (G.overdrive ? 2 : 1) * (G.diff === 'hard' ? 1.5 : 1);
   var pts = Math.round((10 + Math.min(20, G.combo * 2) + bonusPts) * mult);
@@ -2345,7 +2313,7 @@ function onSuccess(label, col, bonusPts, emoji, idxForSlot){
   addFloat(cv.width / 2, G.pkt ? G.pkt.y - 16 : 120, '+' + pts, col);
   if (typeof idxForSlot === 'number') { G.slotLoad[idxForSlot] = Math.min(100, (G.slotLoad[idxForSlot] || 15) + 18); renderSlots(idxForSlot); }
   saveStore(); updateHud();
-  if (G.mode === 'arcade' && G.okCount > 0 && G.okCount % 16 === 0 && G.stage >= 3 && G.floodLeft === 0) {
+  if (G.okCount > 0 && G.okCount % 16 === 0 && G.stage >= 3 && G.floodLeft === 0) {
     G.floodLeft = 3; addFloat(cv.width / 2, 120, '干扰波突袭!', '#f59e0b');
   }
   setFeed('✓ ' + label, col);
@@ -2355,6 +2323,8 @@ function onSuccess(label, col, bonusPts, emoji, idxForSlot){
 function fireGate(choice){
   if (!G.running || !G.pkt) return;
   if (G.pkt.dpi) { handleMiss('这是橙色干扰波，按 [空格 / 开盾弹飞]！', 'dpi'); return; }
+  var isV6 = G.pkt.host.indexOf(':') !== -1 && !/^\d{1,3}(\.\d{1,3}){3}:/.test(G.pkt.host);
+  var v6Norm = isV6 ? expandIpv6(G.pkt.host) : null;
   var res = classifyPacket(G.pkt, G.rules);
   G.flashRule = res.rule; applyStageRules(G.stage);
   var tx = choice === 'DIRECT' ? cv.width * 0.2 : (choice === 'WARP' ? cv.width * 0.5 : cv.width * 0.8);
@@ -2364,8 +2334,11 @@ function fireGate(choice){
     var bonus = G.pkt.gold ? 15 : 0;
     var slotIdx = null;
     if (choice === 'WARP') { slotIdx = randInt(0, G.allSlots.length - 1, G.rng); if (G.allSlots[slotIdx].tier === 'priority') bonus += 5; }
-    $('engineTag').textContent = '内核执行：' + (typeof matchIpv4Cidr === 'function' && /^\d/.test(G.pkt.host) ? 'matchIpv4Cidr()' : 'classifyPacket()') + (choice === 'WARP' ? ' + pickStratified()' : '');
-    onSuccess(G.pkt.friendly + ' → ' + res.rule.replace('🚀 节点选择', 'TUNNEL'), col, bonus, choice === 'DIRECT' ? '🟩' : (choice === 'WARP' ? '🟦' : '🟪'), slotIdx);
+    var kernelNote = v6Norm
+      ? ('expandIpv6() [' + v6Norm.slice(0, 2).join(':') + '::] + classifyPacket()')
+      : (/^\d/.test(G.pkt.host) ? 'matchIpv4Cidr() + classifyPacket()' : 'classifyPacket()');
+    $('engineTag').textContent = '内核执行：' + kernelNote + (choice === 'WARP' ? ' + pickStratified()' : '');
+    onSuccess(G.pkt.friendly + ' → ' + res.rule.replace('🚀 节点选择', 'TUNNEL'), col, bonus, slotIdx);
   } else {
     handleMiss(G.pkt.friendly + '（' + G.pkt.host + '）应该点 ' + friendlyAction(res.action), G.pkt.kind);
   }
@@ -2379,20 +2352,18 @@ function fireShield(){
     G.deflectCount += 1; if (G.deflectCount >= 3) unlockAch('shield3');
     spawnBeam(cv.width * 0.5, '#f59e0b'); beep(620, 0.16, 'triangle', 0.08, 280);
     $('engineTag').textContent = '内核执行：computeAwgParams() 释放干扰包';
-    if (G.mode === 'arcade' && G.floodLeft === 0 && G.stage >= 3 && G.lives < 5) G.lives = Math.min(5, G.lives + 1);
-    onSuccess('成功弹飞干扰波！', '#f59e0b', 20, '🟨', null);
+    if (G.floodLeft === 0 && G.stage >= 3 && G.lives < 5) G.lives = Math.min(5, G.lives + 1);
+    onSuccess('成功弹飞干扰波！', '#f59e0b', 20, null);
   } else {
     beep(300, 0.07, 'triangle', 0.04, 180); setFeed('释放了一次空盾（只有橙色干扰波才需要开盾）', 'var(--muted)'); updateHud();
   }
 }
 
-function endGame(completed){
+function endGame(){
   G.running = false; cancelAnimationFrame(G.raf); clearGuides();
   $('waveBanner').classList.add('hide');
   ['bDirect','bWarp','bReject','bShield'].forEach(function(id){ $(id).disabled = true; });
   unlockAch('first');
-  if (G.mode === 'rush' && G.score >= 400) unlockAch('rush400');
-  if (G.mode === 'daily' && completed) unlockAch('daily');
   var total = G.okCount + G.missCount;
   var acc = total ? Math.round((G.okCount / total) * 100) : 0;
   var avg = G.okCount ? Math.round(G.reactSum / G.okCount) : 0;
@@ -2400,12 +2371,11 @@ function endGame(completed){
   var worst = '无', maxE = 0;
   Object.keys(G.errByKind).forEach(function(k){ if (G.errByKind[k] > maxE) { maxE = G.errByKind[k]; worst = names[k] || k; } });
 
-  $('ovTitle').textContent = completed ? '太棒了，通关完成！' : '防线休息一下 · 本局结束';
-  $('ovDesc').textContent = (G.diff === 'easy' ? '轻松图标' : '硬核纯地址') + ' · ' + (G.mode === 'daily' ? ('每日挑战 ' + PUB.today) : (G.mode === 'rush' ? '60秒竞速' : '街机闯关'));
+  $('ovTitle').textContent = '防线休息一下 · 本局结束';
+  $('ovDesc').textContent = (G.diff === 'easy' ? '轻松图标' : '硬核纯地址') + ' · 街机闯关 Stage ' + G.stage;
   $('ovStats').textContent = '得分: ' + G.score + '  |  最高: ' + (store.best[bestKey()] || 0) + '\\n准确率: ' + acc + '%  |  最高连击: ' + G.maxCombo + '  |  平均反应: ' + avg + 'ms\\n最容易点错: ' + worst;
   $('ovStats').classList.remove('hide'); $('ovBtn').textContent = '再来一局';
-  var rowEmoji = G.dailyEmoji.length ? ('\\n' + G.dailyEmoji.slice(0, 15).join('') + (G.dailyEmoji.length > 15 ? '\\n' + G.dailyEmoji.slice(15).join('') : '')) : '';
-  G.lastShare = 'PacketPulse [' + G.mode.toUpperCase() + '/' + G.diff.toUpperCase() + ' ' + PUB.today + '] ' + G.score + '分 · ' + acc + '% · ' + G.maxCombo + '连击' + rowEmoji;
+  G.lastShare = 'PacketPulse [' + G.diff.toUpperCase() + ' Stage ' + G.stage + '] ' + G.score + '分 · ' + acc + '% · ' + G.maxCombo + '连击';
   $('shareBtn').classList.remove('hide'); $('overlay').classList.remove('hide');
 }
 
@@ -2417,7 +2387,6 @@ async function copyShare(){
 function loop(ts){
   if (!G.running) return;
   var dt = Math.min(0.05, (ts - G.lastTs) / 1000); G.lastTs = ts;
-  if (G.mode === 'rush') { G.timeLeft -= dt; if (G.timeLeft <= 0) { updateHud(); endGame(true); return; } }
   for (var li = 0; li < G.slotLoad.length; li++) G.slotLoad[li] = Math.max(8, G.slotLoad[li] - 12 * dt);
   if (G.pauseUntil > 0 && ts >= G.pauseUntil) { G.pauseUntil = 0; spawnPkt(); }
   if (G.pkt) {
@@ -2435,7 +2404,6 @@ function loop(ts){
     var tx = G.texts[ti]; tx.y -= 38 * dt; tx.life -= 1.4 * dt;
     if (tx.life <= 0) G.texts.splice(ti, 1);
   }
-  if (G.mode === 'rush') updateHud();
   draw();
   if (G.running) G.raf = requestAnimationFrame(loop);
 }
@@ -2487,7 +2455,7 @@ function draw(){
     var p = G.pkt, stroke = colorForPkt(p);
     var easy = G.diff === 'easy';
     var topText = easy ? (p.icon + ' ' + p.friendly) : (p.gold ? '★ PRIORITY BONUS ★' : p.proto);
-    var mainText = easy ? p.host : p.host;
+    var mainText = p.host;
     var bw = Math.min(380, Math.max(200, Math.max(topText.length * 14, mainText.length * 9) + 46));
     var bh = easy ? 56 : 46;
     ctx.fillStyle = p.dpi ? 'rgba(245,158,11,0.22)' : 'rgba(13,20,38,0.96)';

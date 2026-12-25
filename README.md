@@ -19,7 +19,7 @@
 
 ## 核心特性
 
-- **统一内核（一法两用）**：`fnv1a32`、`mulberry32`、`randInt`、`shuffle`、`pickStratifiedWgSlots`、`pickStratifiedMasqueSlots`、`computeAwgParams`、`buildRuleSet`、`matchIpv4Cidr`、`classifyPacket` 10 个纯函数同时驱动后端订阅引擎与前台小游戏。
+- **统一内核（一法两用）**：`fnv1a32`、`mulberry32`、`randInt`、`shuffle`、`pickStratifiedWgSlots`、`pickStratifiedMasqueSlots`、`computeAwgParams`、`buildRuleSet`、`matchIpv4Cidr`、`expandIpv6`、`classifyPacket` 11 个纯函数同时驱动后端订阅引擎与前台小游戏。
 - **全端口分层保底抽样**：完整保留 WireGuard 全部 4 个标准端口（`2408, 4500, 500, 1701`）与 MASQUE 全部 7 个端口（`443, 8443, 4443, 4500, 500, 1701, 8095`），优先保证主力网段、主力 IP 与 `443` 端口全覆盖。
 - **默认开启去广告**：自动生成 `🛡️ 广告拦截` 策略组（默认 `REJECT`，误杀时客户端一键切换 `DIRECT`）；`minimal` 模式自动跳过。
 - **WG 混淆档位可配**：支持 `AmneziaWG 均衡` / `AmneziaWG 增强` / `纯 WireGuard（无混淆）` 一键切换。
@@ -34,7 +34,7 @@
   - 7 天 `HMAC-SHA256` Cookie、CSRF 同源校验、64 KB 请求体限制、192-bit 高熵订阅 Token
   - 全套安全响应头（`HSTS`、`CSP`、`COOP`、`CORP`、`DENY`、`nosniff`、`no-referrer`）
 - **无人值守运维**：Cron 每日自检与缺失自动补注册 + 原生 Cloudflare `send_email` 安全告警与每 7 天自动邮件备份 + 入站邮件指令（`status` / `rotate` / `backup`）+ `/api/diag` 深度体检。
-- **前台小游戏 PacketPulse**：`街机无尽` / `60秒竞速` / `每日挑战 (25包)`、Web Audio 合成音效、`OVERDRIVE ×2`、`FLOOD WAVE`、粒子飘字、手机滑屏手势、8 枚本地成就与 Emoji 战绩分享卡。
+- **前台小游戏 PacketPulse**：单模式 `街机闯关`（支持 `轻松图标` / `硬核 ×1.5` 双难度）、双栈 IPv4/IPv6 节点池实时同步、Web Audio 合成音效、`OVERDRIVE ×2`、`FLOOD WAVE`、粒子飘字、手机滑屏手势与 6 枚本地成就。
 
 ## 订阅可选 URL 参数（不传即使用后台默认配置）
 
