@@ -13,14 +13,8 @@ crons = ["0 20 * * *"]
 # Secrets / Env Vars:
 #   ADMIN      -> 后台强密码 (>= 8 位，必填)
 #   ADMIN_PATH -> 自定义后台路径（可选，默认 /admin，例如 /my-ops-9f2a）
-#   ALERT_FROM    -> 发件地址（可选，例如 zerowarp@yourdomain.com）
-#   ALERT_TO      -> 已验证收件邮箱（可选，例如 you@example.com）
-#   WG_CIDRS       -> 自定义 WG IPv4 /24 网段池，逗号分隔（可选，如 162.159.192,162.159.197）
-#   WG_V6_PREFIXES -> 自定义 WG IPv6 /48 前缀池，逗号分隔（可选，如 2606:4700:100）
-#   MASQUE_IPS     -> 自定义 MASQUE IPv4 池，逗号分隔（可选，如 162.159.198.1,162.159.199.1）
-#   MASQUE_V6_IPS  -> 自定义 MASQUE IPv6 池，逗号分隔（可选，如 2606:4700:103::1,2606:4700:103::2）
-#   MASQUE_SNIS    -> 自定义 MASQUE SNI 池，逗号分隔（可选，如 consumer-masque.cloudflareclient.com,zt-masque.cloudflareclient.com）
-#   REG_ENDPOINTS  -> 自定义注册 HTTPS 端点（可选，逗号分隔 URL 或 JSON 数组）
+#   ALERT_FROM -> 发件地址（可选，例如 zerowarp@yourdomain.com）
+#   ALERT_TO   -> 已验证收件邮箱（可选，例如 you@example.com）
 #
 # Send Email Binding（可选）：
 #   EMAIL

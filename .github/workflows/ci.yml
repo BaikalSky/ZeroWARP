@@ -213,7 +213,7 @@ jobs:
           const coolRegJson = await coolRegRes.json();
           assert.equal(coolRegJson.cooldown, true);
 
-          // 5d. /health 冷却信号、/sub 响应缓存与自定义 IP 池校验
+          // 5d. /health 冷却信号与 /sub 响应缓存校验
           const coolHealth = await (await worker.fetch(new Request('https://ci.example.com/health'), coolEnv, ctx)).json();
           assert.equal(coolHealth.regCoolingDown, true);
           assert.ok(coolHealth.regRetryAfterSec > 0);
@@ -223,13 +223,6 @@ jobs:
           const subHit = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&max=4`), env, ctx);
           assert.equal(subHit.headers.get('x-cache'), 'HIT');
           assert.equal(subMiss.headers.get('etag'), subHit.headers.get('etag'));
-
-          const customPoolEnv = { ...env, WG_CIDRS: '162.159.192,bad.cidr,999.1.1', MASQUE_IPS: '162.159.198.1,invalid' };
-          const customSub = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&max=4`), customPoolEnv, ctx);
-          assert.equal(customSub.status, 200);
-          assert.notEqual(customSub.headers.get('etag'), subMiss.headers.get('etag'));
-          const customYaml = await customSub.text();
-          assert.ok(customYaml.includes('162.159.192.'));
 
           // 6. 渲染默认 cn + adBlock 与 3 种 minimal YAML 供 mihomo -t 真机校验
           for (const [name, qs] of [['cn', ''], ['balanced', '&rules=minimal'], ['off', '&rules=minimal&awg=off'], ['strong', '&rules=minimal&awg=strong']]) {
