@@ -1,5 +1,5 @@
 /**
- * ZeroWARP v1.6.1 — Hardened Unified Core & Arcade Edition
+ * ZeroWARP v1.7.0 — Hardened Unified Core & Arcade Edition
  * (Public Arcade `/` · Hidden Admin `/admin` · Default AdBlock · Full-Port Stratified · Cron + Email Ops)
  *
  * 必需绑定：
@@ -8,11 +8,11 @@
  * 可选绑定 / 环境变量：
  *   - Env: ADMIN_PATH (自定义后台路径，默认 /admin；设置后前台源码不暴露任何快捷线索)
  *   - Send Email Binding: EMAIL
- *   - Env: ALERT_FROM (例如 zerowarp@680058.xyz)
+ *   - Env: ALERT_FROM (例如 zerowarp@yourdomain.com)
  *   - Env: ALERT_TO   (Cloudflare 账号内已验证的收件邮箱)
  * 可选触发器 / 建议：
  *   - Cron Trigger: "0 20 * * *"（每日自检 + 每 7 天自动邮件备份）
- *   - Email Routing Rule: ops@680058.xyz -> Send to this Worker
+ *   - Email Routing Rule: ops@yourdomain.com -> Send to this Worker
  *   - Compatibility Date: >= 2024-09-01
  *   - Cloudflare WAF Rate Limiting: 对 /api/* 设置 10s 内超过 10 次拦截
  */
@@ -48,6 +48,7 @@ const KV_KEYS = {
     AUDIT: 'obs:lastSub:v1',
     LAST_BACKUP_MAIL: 'obs:lastBackupMail:v1',
     LAST_ALERT_MAIL: 'obs:lastCronAlert:v1',
+    SESSION_EPOCH: 'auth:sessionEpoch:v1',
     FAIL_PREFIX: 'auth:fail:',
 };
 
@@ -409,7 +410,16 @@ export default {
             if (path === '/api/logout') {
                 if (method !== 'POST') return jsonResp({ error: 'Method Not Allowed' }, 405);
                 if (!checkSameOrigin(request, url)) return jsonResp({ error: 'Forbidden (Origin mismatch)' }, 403);
-                return jsonResp({ ok: true }, 200, {
+                const body = await safeJsonOptional(request);
+                if (body?.all === true) {
+                    const auth = await verifySession(request, env, ctx);
+                    if (!auth.ok) {
+                        return jsonResp({ error: auth.locked ? 'Too Many Requests' : 'Unauthorized' }, auth.locked ? 429 : 401);
+                    }
+                    await bumpSessionEpoch(env);
+                    ctx.waitUntil(sendSecurityAlert(env, request, '已吊销全部后台会话', '管理员已触发全局下线，所有旧登录 Cookie 均已失效。'));
+                }
+                return jsonResp({ ok: true, revokedAll: body?.all === true }, 200, {
                     'set-cookie': `${COOKIE_NAME}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`,
                 });
             }
@@ -556,7 +566,7 @@ export default {
         })());
     },
 
-    // 入站邮件触发器（可选 Email Routing 规则：ops@680058.xyz -> Send to Worker）
+    // 入站邮件触发器（可选 Email Routing 规则：ops@yourdomain.com -> Send to Worker）
     async email(message, env, ctx) {
         if (!env.KV || !isEmailConfigured(env)) return;
 
@@ -702,12 +712,48 @@ async function sendBackupEmail(env, selfHost, reason) {
 
 /* ========================= 鉴权、CSRF、恒定时间比较与防爆破 ========================= */
 
+function expandIpv6(raw) {
+    const clean = String(raw || '').split('%')[0].toLowerCase();
+    if (!clean.includes(':')) return null;
+    const halves = clean.split('::');
+    if (halves.length > 2) return null;
+    const left = halves[0] ? halves[0].split(':') : [];
+    const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+    // 处理 ::ffff:192.0.2.1 等 IPv4 映射地址
+    if (right.length && right[right.length - 1].includes('.')) {
+        const v4 = right.pop().split('.').map((n) => parseInt(n, 10));
+        if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+        right.push(((v4[0] << 8) | v4[1]).toString(16), ((v4[2] << 8) | v4[3]).toString(16));
+    }
+    const missing = 8 - (left.length + right.length);
+    if ((halves.length === 2 && missing < 1) || (halves.length === 1 && missing !== 0)) return null;
+    const full = halves.length === 2
+        ? left.concat(Array(missing).fill('0'), right)
+        : left;
+    if (full.length !== 8) return null;
+    return full.map((seg) => seg.padStart(4, '0'));
+}
+
 function getRateLimitKey(request) {
-    const raw = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const raw = (request.headers.get('CF-Connecting-IP') || 'unknown').trim();
     if (raw.includes(':')) {
-        return KV_KEYS.FAIL_PREFIX + 'v6:' + raw.split(':').slice(0, 4).join(':');
+        const segs = expandIpv6(raw);
+        if (segs) return KV_KEYS.FAIL_PREFIX + 'v6:' + segs.slice(0, 4).join(':');
+        return KV_KEYS.FAIL_PREFIX + 'v6:' + raw.toLowerCase().split(':').slice(0, 4).join(':');
     }
     return KV_KEYS.FAIL_PREFIX + raw;
+}
+
+async function getSessionEpoch(env) {
+    const raw = await env.KV.get(KV_KEYS.SESSION_EPOCH);
+    const n = parseInt(raw || '1', 10);
+    return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+
+async function bumpSessionEpoch(env) {
+    const next = (await getSessionEpoch(env)) + 1;
+    await env.KV.put(KV_KEYS.SESSION_EPOCH, String(next));
+    return next;
 }
 
 function checkSameOrigin(request, url) {
@@ -762,9 +808,10 @@ async function handleLogin(request, env, ctx) {
 
     if (fails > 0) await env.KV.delete(failKey);
     const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_SEC;
-    const sig = await hmacSign(`${exp}`, env.ADMIN);
+    const epoch = await getSessionEpoch(env);
+    const sig = await hmacSign(`${exp}.${epoch}`, env.ADMIN);
     return jsonResp({ ok: true }, 200, {
-        'set-cookie': `${COOKIE_NAME}=${exp}.${sig}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_SEC}`,
+        'set-cookie': `${COOKIE_NAME}=${exp}.${epoch}.${sig}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_SEC}`,
     });
 }
 
@@ -794,10 +841,14 @@ async function verifySession(request, env, ctx) {
     const m = cookieHeader.match(new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=([^;]+)`));
     if (!m) return { ok: false, locked: false };
     const parts = m[1].split('.');
-    if (parts.length !== 2) return { ok: false, locked: false };
+    if (parts.length !== 3) return { ok: false, locked: false };
     const exp = parseInt(parts[0], 10);
+    const cookieEpoch = parseInt(parts[1], 10);
     if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) return { ok: false, locked: false };
-    return (await timingSafeEqualStr(parts[1], await hmacSign(parts[0], env.ADMIN)))
+    if (!Number.isFinite(cookieEpoch) || cookieEpoch < 1) return { ok: false, locked: false };
+    const currentEpoch = await getSessionEpoch(env);
+    if (cookieEpoch !== currentEpoch) return { ok: false, locked: false };
+    return (await timingSafeEqualStr(parts[2], await hmacSign(`${parts[0]}.${parts[1]}`, env.ADMIN)))
         ? { ok: true, mode: 'cookie' }
         : { ok: false, locked: false };
 }
@@ -1481,6 +1532,16 @@ async function safeJson(req) {
         const cl = parseInt(req.headers.get('content-length') || '0', 10);
         if (cl > MAX_JSON_BYTES) return null;
         const text = await req.text();
+        if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) return null;
+        return JSON.parse(text);
+    } catch { return null; }
+}
+async function safeJsonOptional(req) {
+    try {
+        const cl = parseInt(req.headers.get('content-length') || '0', 10);
+        if (cl > MAX_JSON_BYTES) return null;
+        const text = await req.text();
+        if (!text.trim()) return {};
         if (new TextEncoder().encode(text).byteLength > MAX_JSON_BYTES) return null;
         return JSON.parse(text);
     } catch { return null; }
@@ -2385,7 +2446,8 @@ function buildAdminHtml(adminPath) {
       </div>
       <div class="row">
         <a class="btn-link sec" href="/">返回前台小游戏</a>
-        <button class="sec" onclick="logout()">退出登录</button>
+        <button class="sec" onclick="logout(true)">下线全部设备</button>
+        <button class="sec" onclick="logout(false)">退出登录</button>
       </div>
     </header>
 
@@ -2538,8 +2600,10 @@ function getSelectedProtos(){
   return list;
 }
 function updateTotal(){
-  var w = Math.max(1, Math.min(32, parseInt($('wgCount').value, 10) || 16));
-  var m = Math.max(1, Math.min(28, parseInt($('masqueCount').value, 10) || 8));
+  var rawW = parseInt($('wgCount').value, 10);
+  var rawM = parseInt($('masqueCount').value, 10);
+  var w = Number.isFinite(rawW) ? Math.max(1, Math.min(32, rawW)) : 16;
+  var m = Number.isFinite(rawM) ? Math.max(1, Math.min(28, rawM)) : 8;
   $('poolTotal').textContent = String(($('protoAwg').checked ? w : 0) + ($('protoH2').checked ? m : 0) + ($('protoH3').checked ? m : 0));
 }
 function fmtTime(iso){
@@ -2618,7 +2682,11 @@ async function login(){
   try { await api('/api/login', { method: 'POST', body: JSON.stringify({ password: $('pwd').value }) }); $('pwd').value = ''; toast('登录成功', 'ok'); await loadStatus(); }
   catch (e) { toast(e.message, 'err'); } finally { setBusy(btn, false); }
 }
-async function logout(){ try { await api('/api/logout', { method: 'POST' }); } catch(e) {} await loadStatus(); }
+async function logout(all){
+  if (all && !confirm('确定吊销全部已登录设备的后台会话吗？')) return;
+  try { await api('/api/logout', { method: 'POST', body: JSON.stringify({ all: !!all }) }); toast(all ? '已下线全部设备' : '已退出登录', 'ok'); } catch(e) { toast(e.message, 'err'); }
+  await loadStatus();
+}
 async function reg(type){
   var map = { all: 'btnRegAll', wg: 'btnRegWg', masque: 'btnRegMq' }; var btn = $(map[type]);
   ['btnRegAll','btnRegWg','btnRegMq'].forEach(function(id){ if(id !== map[type]) $(id).disabled = true; });

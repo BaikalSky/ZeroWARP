@@ -4,7 +4,7 @@
 
 单文件、零外部依赖、工业生产级 Cloudflare WARP (AmneziaWG / MASQUE) → **mihomo** 直连订阅引擎，融合前台 **PacketPulse · 路由脉冲** 街机小游戏与隐藏后台管理中心。
 
-> **ZeroWARP v1.6.1** — 零外部依赖 · 零 DNS 泄漏 · 零链式冗余 · 零手动选择 · 零日常维护
+> **ZeroWARP v1.7.0** — 零外部依赖 · 零 DNS 泄漏 · 零链式冗余 · 零手动选择 · 零日常维护
 
 ## 架构与路由
 
@@ -19,7 +19,7 @@
 
 ## 核心特性
 
-- **统一内核（一法两用）**：`fnv1a32`、`mulberry32`、`randInt`、`shuffle`、`pickStratifiedWgSlots`、`pickStratifiedMasqueSlots`、`computeAwgParams`、`buildRuleSet`、`classifyPacket` 9 个纯函数同时驱动后端订阅引擎与前台小游戏。
+- **统一内核（一法两用）**：`fnv1a32`、`mulberry32`、`randInt`、`shuffle`、`pickStratifiedWgSlots`、`pickStratifiedMasqueSlots`、`computeAwgParams`、`buildRuleSet`、`matchIpv4Cidr`、`classifyPacket` 10 个纯函数同时驱动后端订阅引擎与前台小游戏。
 - **全端口分层保底抽样**：完整保留 WireGuard 全部 4 个标准端口（`2408, 4500, 500, 1701`）与 MASQUE 全部 7 个端口（`443, 8443, 4443, 4500, 500, 1701, 8095`），优先保证主力网段、主力 IP 与 `443` 端口全覆盖。
 - **默认开启去广告**：自动生成 `🛡️ 广告拦截` 策略组（默认 `REJECT`，误杀时客户端一键切换 `DIRECT`）；`minimal` 模式自动跳过。
 - **WG 混淆档位可配**：支持 `AmneziaWG 均衡` / `AmneziaWG 增强` / `纯 WireGuard（无混淆）` 一键切换。
@@ -76,5 +76,3 @@ ZeroWARP/
 ## 安全提醒
 
 切勿将 `ADMIN` 密码、`ADMIN_PATH`、`ALERT_TO` 邮箱或导出的 `zerowarp-backup-*.json` 提交到 GitHub 仓库。
-##
-![ZeroWARP CI](https://github.com/BaikalSky/ZeroWARP/actions/workflows/ci.yml/badge.svg)
