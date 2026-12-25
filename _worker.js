@@ -91,6 +91,8 @@ const SEC_HEADERS = {
 const HTML_CSP = "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 const PENDING = { wg: null, masque: null };
+const SUB_CACHE = new Map();
+const SUB_CACHE_MAX_ENTRIES = 16;
 
 /* ============================================================================
  *  统一内核层（Unified ZeroWARP Engine）
@@ -388,9 +390,10 @@ export default {
             if (path === '/health') {
                 if (method !== 'GET' && method !== 'HEAD') return textResp('Method Not Allowed', 405);
                 if (method === 'HEAD') return new Response(null, { status: 200, headers: { 'cache-control': 'no-store', ...SEC_HEADERS } });
-                const [wg, mq] = await Promise.all([
+                const [wg, mq, cooldown] = await Promise.all([
                     env.KV.get(KV_KEYS.WG, 'json'),
                     env.KV.get(KV_KEYS.MASQUE, 'json'),
+                    getRegCooldown(env),
                 ]);
                 return jsonResp({
                     ok: true,
@@ -399,6 +402,8 @@ export default {
                     wgReady: isValidWgCred(wg),
                     masqueReady: isValidMasqueCred(mq),
                     emailReady: isEmailConfigured(env),
+                    regCoolingDown: Boolean(cooldown?.cooling),
+                    ...(cooldown?.cooling ? { regRetryAfterSec: cooldown.retryAfterSec } : {}),
                     ts: new Date().toISOString(),
                 });
             }
@@ -552,7 +557,7 @@ export default {
                     let anySuccess = false;
                     if (needWg) {
                         try {
-                            await env.KV.put(KV_KEYS.WG, JSON.stringify(await registerWireGuard()));
+                            await env.KV.put(KV_KEYS.WG, JSON.stringify(await registerWireGuard(env)));
                             notes.push('WireGuard 凭证缺失，已自动补注册成功。');
                             anySuccess = true;
                         } catch (e) {
@@ -564,7 +569,7 @@ export default {
                     }
                     if (needMq && !hadError) {
                         try {
-                            await env.KV.put(KV_KEYS.MASQUE, JSON.stringify(await registerMasque()));
+                            await env.KV.put(KV_KEYS.MASQUE, JSON.stringify(await registerMasque(env)));
                             notes.push('MASQUE 凭证缺失，已自动补注册成功。');
                             anySuccess = true;
                         } catch (e) {
@@ -908,6 +913,7 @@ async function handleStatus(env, url, adminPath) {
         env.KV.get(KV_KEYS.LAST_BACKUP_MAIL, 'json'),
         getRegCooldown(env),
     ]);
+    const pools = getPoolConfig(env, url.hostname);
     const baseSub = `${url.origin}/sub?token=${subToken}`;
     return jsonResp({
         ok: true,
@@ -919,6 +925,11 @@ async function handleStatus(env, url, adminPath) {
         settings,
         audit: audit || null,
         regCooldown,
+        pools: {
+            wgCidrs: { count: pools.wgCidrs.list.length, custom: pools.wgCidrs.custom, invalidCount: pools.wgCidrs.invalidCount },
+            masqueIps: { count: pools.masqueIps.list.length, custom: pools.masqueIps.custom, invalidCount: pools.masqueIps.invalidCount },
+            regEndpoints: { count: pools.regEndpoints.list.length, custom: pools.regEndpoints.custom, invalidCount: pools.regEndpoints.invalidCount },
+        },
         email: {
             configured: isEmailConfigured(env),
             from: env.ALERT_FROM ? maskEmail(env.ALERT_FROM) : '',
@@ -1001,8 +1012,16 @@ async function handleDiag(request, env, selfHost) {
         checks.push({ name: 'MASQUE 私钥格式', ok: false, detail: '未注册或字段缺失' });
     }
 
+    const pools = getPoolConfig(env, selfHost);
+    const poolInvalid = pools.wgCidrs.invalidCount + pools.masqueIps.invalidCount + pools.regEndpoints.invalidCount;
+    checks.push({
+        name: '端点与 IP 池配置',
+        ok: poolInvalid === 0,
+        detail: `WG_CIDRS=${pools.wgCidrs.list.length}${pools.wgCidrs.custom ? '(自定义)' : ''}, MASQUE_IPS=${pools.masqueIps.list.length}${pools.masqueIps.custom ? '(自定义)' : ''}, REG=${pools.regEndpoints.list.length}${pools.regEndpoints.custom ? '(自定义)' : ''}${poolInvalid ? `, 忽略无效项=${poolInvalid}` : ''}`,
+    });
+
     try {
-        const ep = REG_ENDPOINTS[0];
+        const ep = pools.regEndpoints.list[0];
         const t0 = Date.now();
         const res = await fetchWithTimeout(`${ep.base}/${ep.ver}/reg`, { method: 'GET', headers: { 'User-Agent': ep.ua, 'CF-Client-Version': ep.clientVer } }, 5000);
         const ms = Date.now() - t0;
@@ -1183,6 +1202,106 @@ function ensureSec1P256(keyB64) {
 
 /* ========================= WARP 自动注册 ========================= */
 
+function isValidIpv4Octets(parts) {
+    return parts.every((p) => /^\d{1,3}$/.test(p) && parseInt(p, 10) >= 0 && parseInt(p, 10) <= 255);
+}
+
+function isPrivateOrSelfHost(hostname, selfHost) {
+    const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+    const priv = ['127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10'];
+    return (
+        h === 'localhost' ||
+        (selfHost && h === String(selfHost).toLowerCase()) ||
+        priv.some((c) => matchIpv4Cidr(h, c)) ||
+        h === '::1' ||
+        /^f[cd][0-9a-f]{2}:/i.test(h) ||
+        /^fe[89ab][0-9a-f]:/i.test(h)
+    );
+}
+
+function parseWgCidrs(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return { list: WG_CIDRS, custom: false, invalidCount: 0 };
+    const seen = new Set();
+    let invalidCount = 0;
+    for (const token of text.split(',')) {
+        const s = token.trim();
+        if (!s) continue;
+        const parts = s.split('.');
+        if (parts.length === 3 && isValidIpv4Octets(parts)) seen.add(parts.map((p) => String(parseInt(p, 10))).join('.'));
+        else invalidCount++;
+    }
+    if (!seen.size) return { list: WG_CIDRS, custom: false, invalidCount };
+    return { list: [...seen], custom: true, invalidCount };
+}
+
+function parseMasqueIps(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return { list: MASQUE_IPS, custom: false, invalidCount: 0 };
+    const seen = new Set();
+    let invalidCount = 0;
+    for (const token of text.split(',')) {
+        const s = token.trim();
+        if (!s) continue;
+        const parts = s.split('.');
+        if (parts.length === 4 && isValidIpv4Octets(parts)) seen.add(parts.map((p) => String(parseInt(p, 10))).join('.'));
+        else invalidCount++;
+    }
+    if (!seen.size) return { list: MASQUE_IPS, custom: false, invalidCount };
+    return { list: [...seen], custom: true, invalidCount };
+}
+
+function parseRegEndpoints(raw, selfHost) {
+    const text = String(raw || '').trim();
+    if (!text) return { list: REG_ENDPOINTS, custom: false, invalidCount: 0 };
+    let items = [];
+    let invalidCount = 0;
+    if (text.startsWith('[')) {
+        try {
+            const parsed = JSON.parse(text);
+            if (!Array.isArray(parsed)) return { list: REG_ENDPOINTS, custom: false, invalidCount: 1 };
+            items = parsed;
+        } catch {
+            return { list: REG_ENDPOINTS, custom: false, invalidCount: 1 };
+        }
+    } else {
+        items = text.split(',').map((s) => s.trim()).filter(Boolean).map((base) => ({
+            base,
+            ver: REG_ENDPOINTS[0].ver,
+            clientVer: REG_ENDPOINTS[0].clientVer,
+            ua: REG_ENDPOINTS[0].ua,
+        }));
+    }
+    const valid = [];
+    for (const ep of items) {
+        if (!ep || typeof ep !== 'object') { invalidCount++; continue; }
+        try {
+            const u = new URL(String(ep.base || ''));
+            if (u.protocol !== 'https:' || isPrivateOrSelfHost(u.hostname, selfHost)) { invalidCount++; continue; }
+            const ver = String(ep.ver || REG_ENDPOINTS[0].ver).trim();
+            if (!/^[a-z0-9._-]+$/i.test(ver)) { invalidCount++; continue; }
+            valid.push({
+                base: u.origin,
+                ver,
+                clientVer: String(ep.clientVer || REG_ENDPOINTS[0].clientVer).slice(0, 64),
+                ua: String(ep.ua || REG_ENDPOINTS[0].ua).slice(0, 128),
+            });
+        } catch {
+            invalidCount++;
+        }
+    }
+    if (!valid.length) return { list: REG_ENDPOINTS, custom: false, invalidCount };
+    return { list: valid, custom: true, invalidCount };
+}
+
+function getPoolConfig(env, selfHost) {
+    return {
+        wgCidrs: parseWgCidrs(env?.WG_CIDRS),
+        masqueIps: parseMasqueIps(env?.MASQUE_IPS),
+        regEndpoints: parseRegEndpoints(env?.REG_ENDPOINTS, selfHost),
+    };
+}
+
 function isRateLimitError(err) {
     const msg = String(err?.message || err || '');
     return Boolean(err?.rateLimited || err?.status === 429 || /\b429\b|\b1015\b/.test(msg));
@@ -1247,13 +1366,13 @@ async function handleRegister(env, type, opts = {}) {
     const result = {};
     try {
         if (type === 'all' || type === 'wg') {
-            if (!PENDING.wg) PENDING.wg = registerWireGuard().finally(() => { PENDING.wg = null; });
+            if (!PENDING.wg) PENDING.wg = registerWireGuard(env).finally(() => { PENDING.wg = null; });
             const wg = await PENDING.wg;
             await env.KV.put(KV_KEYS.WG, JSON.stringify(wg));
             result.wg = { deviceId: wg.deviceId.slice(0, 8), ipv4: wg.ipv4, ipv6: wg.ipv6 };
         }
         if (type === 'all' || type === 'masque') {
-            if (!PENDING.masque) PENDING.masque = registerMasque().finally(() => { PENDING.masque = null; });
+            if (!PENDING.masque) PENDING.masque = registerMasque(env).finally(() => { PENDING.masque = null; });
             const mq = await PENDING.masque;
             await env.KV.put(KV_KEYS.MASQUE, JSON.stringify(mq));
             result.masque = { deviceId: mq.deviceId.slice(0, 8), ipv4: mq.ipv4, ipv6: mq.ipv6 };
@@ -1302,8 +1421,9 @@ async function generateP256Pair() {
     return { privateKey: ensureSec1P256(bytesToB64(new Uint8Array(privBuf))), publicKey: bytesToB64(new Uint8Array(pubBuf)) };
 }
 
-async function cfRegPost(bodyObj) {
-    const order = shuffle([...REG_ENDPOINTS]);
+async function cfRegPost(bodyObj, env) {
+    const endpoints = getPoolConfig(env, '').regEndpoints.list;
+    const order = shuffle([...endpoints]);
     let lastErr = '';
     let sawRateLimit = false;
     for (const ep of order) {
@@ -1332,13 +1452,13 @@ async function cfRegPost(bodyObj) {
     throw err;
 }
 
-async function registerWireGuard() {
+async function registerWireGuard(env) {
     const keys = await generateX25519Pair();
     const { obj } = await cfRegPost({
         key: keys.publicKey, key_type: 'curve25519', tunnel_type: 'wireguard',
         fcm_token: '', install_id: '', locale: 'en_US', model: 'PC', os_version: '',
         serial_number: bytesToHex(crypto.getRandomValues(new Uint8Array(8))), tos: new Date().toISOString(),
-    });
+    }, env);
     const peer = obj?.config?.peers?.[0] || {};
     const addrs = obj?.config?.interface?.addresses || {};
     const cred = {
@@ -1351,13 +1471,13 @@ async function registerWireGuard() {
     return cred;
 }
 
-async function registerMasque() {
+async function registerMasque(env) {
     const dummyWg = await generateX25519Pair();
     const { obj, ep } = await cfRegPost({
         key: dummyWg.publicKey, key_type: 'curve25519', tunnel_type: 'wireguard',
         fcm_token: '', install_id: '', locale: 'en_US', model: 'PC', os_version: '',
         serial_number: bytesToHex(crypto.getRandomValues(new Uint8Array(8))), tos: new Date().toISOString(),
-    });
+    }, env);
     const ec = await generateP256Pair();
     const patchRes = await fetchWithTimeout(`${ep.base}/${ep.ver}/reg/${obj.id}`, {
         method: 'PATCH',
@@ -1460,6 +1580,10 @@ async function handleSub(request, env, url, ctx) {
         ? `${Date.now()}-${randInt(1, 999999)}`
         : (settings.autoRotate ? `e${settings.seedEpoch}:b${bucket}` : `e${settings.seedEpoch}:locked`);
 
+    const pools = getPoolConfig(env, url.hostname);
+    const wgCidrs = pools.wgCidrs.list;
+    const masqueIps = pools.masqueIps.list;
+
     let etag = null;
     if (!forceRefresh) {
         const etagInput = [
@@ -1469,6 +1593,7 @@ async function handleSub(request, env, url, ctx) {
             [...allowedProtos].sort().join(','), awgMode, rulesMode,
             adBlock ? '1' : '0', enableIpv6 ? '1' : '0',
             maxNodes, probeUrl, settings.wgCount, settings.masqueCount,
+            wgCidrs.join(','), masqueIps.join(','),
         ].join('|');
         const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(etagInput));
         etag = `"zw-${bytesToHex(new Uint8Array(hashBuf).slice(0, 12))}"`;
@@ -1487,16 +1612,25 @@ async function handleSub(request, env, url, ctx) {
     if (etag && etagMatches(request.headers.get('If-None-Match'), etag)) return new Response(null, { status: 304, headers: subHeaders });
     if (request.method === 'HEAD') return new Response(null, { status: 200, headers: subHeaders });
 
+    if (etag && SUB_CACHE.has(etag)) {
+        return new Response(SUB_CACHE.get(etag), { headers: { ...subHeaders, 'x-cache': 'HIT' } });
+    }
+
     ctx.waitUntil(recordAuditThrottled(env, request, url));
 
     const rng = forceRefresh ? null : mulberry32(fnv1a32(effectiveSeed));
-    const wgNodes = wgReady && allowedProtos.has('awg') ? await buildWgNodes(wg, settings.wgCount, rng, awgMode) : [];
-    const h2Nodes = mqReady && allowedProtos.has('h2') ? buildMasqueNodes(masque, 'h2', settings.masqueCount, rng) : [];
-    const h3Nodes = mqReady && allowedProtos.has('h3') ? buildMasqueNodes(masque, 'h3', settings.masqueCount, rng) : [];
+    const wgNodes = wgReady && allowedProtos.has('awg') ? await buildWgNodes(wg, settings.wgCount, rng, awgMode, wgCidrs) : [];
+    const h2Nodes = mqReady && allowedProtos.has('h2') ? buildMasqueNodes(masque, 'h2', settings.masqueCount, rng, masqueIps) : [];
+    const h3Nodes = mqReady && allowedProtos.has('h3') ? buildMasqueNodes(masque, 'h3', settings.masqueCount, rng, masqueIps) : [];
     const allWarp = [...wgNodes, ...h3Nodes, ...h2Nodes].slice(0, maxNodes);
     if (!allWarp.length) return textResp('No nodes matched current query filters.', 400);
 
-    return new Response(renderMihomoYaml(allWarp, probeUrl, rulesMode, enableIpv6, adBlock), { headers: subHeaders });
+    const yaml = renderMihomoYaml(allWarp, probeUrl, rulesMode, enableIpv6, adBlock);
+    if (etag) {
+        if (SUB_CACHE.size >= SUB_CACHE_MAX_ENTRIES) SUB_CACHE.delete(SUB_CACHE.keys().next().value);
+        SUB_CACHE.set(etag, yaml);
+    }
+    return new Response(yaml, { headers: { ...subHeaders, ...(etag ? { 'x-cache': 'MISS' } : {}) } });
 }
 
 async function recordAuditThrottled(env, request, url) {
@@ -1516,24 +1650,24 @@ async function recordAuditThrottled(env, request, url) {
     }
 }
 
-async function buildWgNodes(wg, targetCount, rng, awgMode) {
-    const slots = pickStratifiedWgSlots(WG_CIDRS, WG_PORTS_PRIORITY, WG_PORTS_SECONDARY, targetCount, rng);
-    const nodes = [];
-    for (const ep of slots) {
+async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS) {
+    const slots = pickStratifiedWgSlots(wgCidrs, WG_PORTS_PRIORITY, WG_PORTS_SECONDARY, targetCount, rng);
+    const enc = new TextEncoder();
+    const reserved = Array.isArray(wg.reserved) && wg.reserved.length === 3 ? wg.reserved : [0, 0, 0];
+    return await Promise.all(slots.map(async (ep) => {
         const awgOpt = awgMode === 'off'
             ? null
-            : computeAwgParams(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${wg.privateKey}|${ep.host}:${ep.port}|${awgMode}`))), awgMode);
-        nodes.push({
+            : computeAwgParams(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(`${wg.privateKey}|${ep.host}:${ep.port}|${awgMode}`))), awgMode);
+        return {
             proto: 'awg', name: `AWG-${ep.host.split('.').slice(-2).join('.')}-${ep.port}`,
             server: ep.host, port: ep.port, privateKey: wg.privateKey, peerPublicKey: wg.peerPublicKey,
-            ipv4: wg.ipv4, ipv6: wg.ipv6, reserved: Array.isArray(wg.reserved) && wg.reserved.length === 3 ? wg.reserved : [0, 0, 0], awgOpt,
-        });
-    }
-    return nodes;
+            ipv4: wg.ipv4, ipv6: wg.ipv6, reserved, awgOpt,
+        };
+    }));
 }
 
-function buildMasqueNodes(mq, network, targetCount, rng) {
-    const slots = pickStratifiedMasqueSlots(MASQUE_IPS, MASQUE_PORTS_PRIORITY, MASQUE_PORTS_SECONDARY, targetCount, rng);
+function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS) {
+    const slots = pickStratifiedMasqueSlots(masqueIps, MASQUE_PORTS_PRIORITY, MASQUE_PORTS_SECONDARY, targetCount, rng);
     const prefix = network === 'h2' ? 'MASQUE_H2' : 'MASQUE_H3';
     const mqPriv = ensureSec1P256(mq.privateKey);
     const mqPub = normalizePemKey(mq.peerPublicKey);
