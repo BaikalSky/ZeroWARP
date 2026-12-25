@@ -23,10 +23,8 @@ const DEFAULT_ADMIN_PATH = '/admin';
 
 const REG_ENDPOINTS = [
     { base: 'https://api.cloudflareclient.com', ver: 'v0a4471', clientVer: 'a-6.35-4471', ua: 'WARP for Android' },
-    { base: 'https://api.devices.cloudflare.com', ver: 'v0a4471', clientVer: 'a-6.35-4471', ua: 'WARP for Android' },
-    { base: 'https://zero-trust-client.cloudflareclient.com', ver: 'v0a4471', clientVer: 'a-6.35-4471', ua: 'WARP for Android' },
-    { base: 'https://api.cloudflareclient.com', ver: 'v0a2158', clientVer: 'a-6.30-2158', ua: 'WARP for Android' },
-    { base: 'https://api.cloudflareclient.com', ver: 'v0a1922', clientVer: 'a-6.24-1922', ua: 'WARP for Android' },
+    { base: 'https://api.devices.cloudflare.com', ver: 'v0a2158', clientVer: 'a-6.30-2158', ua: 'WARP for Android' },
+    { base: 'https://zero-trust-client.cloudflareclient.com', ver: 'v0a1922', clientVer: 'a-6.24-1922', ua: 'WARP for Android' },
     { base: 'https://api.cloudflareclient.com', ver: 'v0i1909051800', clientVer: 'i-1.0-1909051800', ua: 'okhttp/3.12.1' },
 ];
 
