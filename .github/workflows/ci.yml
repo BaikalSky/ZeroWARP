@@ -224,6 +224,17 @@ jobs:
           assert.equal(subHit.headers.get('x-cache'), 'HIT');
           assert.equal(subMiss.headers.get('etag'), subHit.headers.get('etag'));
 
+          // 5e. 跨协议交错防饿死（&max=12 仍保留全部 3 种协议）与故障转移顺序校验
+          const max12Yaml = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&max=12`), env, ctx)).text();
+          assert.ok(max12Yaml.includes('type: wireguard'), '&max=12 missing wireguard');
+          assert.ok(max12Yaml.includes('network: quic'), '&max=12 missing MASQUE H3');
+          assert.ok(max12Yaml.includes('network: h2'), '&max=12 missing MASQUE H2');
+          const fbBlock = max12Yaml.split('name: "🛟 故障转移"')[1] || '';
+          const fbFirst3 = (fbBlock.match(/^\s+-\s+"[^"]+"/gm) || []).slice(0, 3).join('\n');
+          assert.ok(fbFirst3.includes('AWG'), 'fallback top-3 missing AWG');
+          assert.ok(fbFirst3.includes('MASQUE_H3'), 'fallback top-3 missing MASQUE_H3');
+          assert.ok(fbFirst3.includes('MASQUE_H2'), 'fallback top-3 missing MASQUE_H2');
+
           // 6. 渲染默认 cn + adBlock 与 3 种 minimal YAML 供 mihomo -t 真机校验
           for (const [name, qs] of [['cn', ''], ['balanced', '&rules=minimal'], ['off', '&rules=minimal&awg=off'], ['strong', '&rules=minimal&awg=strong']]) {
             const res = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}${qs}`), env, ctx);

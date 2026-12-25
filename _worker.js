@@ -98,7 +98,7 @@ const SUB_CACHE_MAX_ENTRIES = 16;
 
 /* ============================================================================
  *  统一内核层（Unified ZeroWARP Engine）
- *  以下 9 个纯函数无外部闭包依赖，同时驱动 Worker 订阅核心与前台小游戏引擎
+ *  以下 11 个纯函数无外部闭包依赖，同时驱动 Worker 订阅核心与前台小游戏引擎
  * ============================================================================ */
 
 function fnv1a32(str) {
@@ -316,9 +316,20 @@ function classifyPacket(pkt, ruleLines) {
             if (isV4 && matchIpv4Cidr(host, val)) return { action, rule: line };
         } else if (type === 'IP-CIDR6') {
             if (isV6) {
-                if (val === '::1/128' && (host === '::1' || host.indexOf('::1:') === 0)) return { action, rule: line };
-                if (val === 'fc00::/7' && /^f[cd][0-9a-f]{2}:/i.test(host)) return { action, rule: line };
-                if (val === 'fe80::/10' && /^fe[89ab][0-9a-f]:/i.test(host)) return { action, rule: line };
+                var v6Expanded = (typeof expandIpv6 === 'function') ? expandIpv6(host) : null;
+                if (val === '::1/128') {
+                    if (v6Expanded ? v6Expanded.join(':') === '0000:0000:0000:0000:0000:0000:0000:0001' : (host === '::1' || host.indexOf('::1:') === 0)) {
+                        return { action, rule: line };
+                    }
+                } else if (val === 'fc00::/7') {
+                    if (v6Expanded ? /^f[cd][0-9a-f]{2}$/.test(v6Expanded[0]) : /^f[cd][0-9a-f]{2}:/i.test(host)) {
+                        return { action, rule: line };
+                    }
+                } else if (val === 'fe80::/10') {
+                    if (v6Expanded ? /^fe[89ab][0-9a-f]$/.test(v6Expanded[0]) : /^fe[89ab][0-9a-f]:/i.test(host)) {
+                        return { action, rule: line };
+                    }
+                }
             } else if (pkt.kind === 'private' && !isV4) {
                 return { action, rule: line };
             }
@@ -1380,11 +1391,25 @@ async function registerMasque() {
         serial_number: bytesToHex(crypto.getRandomValues(new Uint8Array(8))), tos: new Date().toISOString(),
     });
     const ec = await generateP256Pair();
-    const patchRes = await fetchWithTimeout(`${ep.base}/${ep.ver}/reg/${obj.id}`, {
+    const patchUrl = `${ep.base}/${ep.ver}/reg/${obj.id}`;
+    const patchInit = {
         method: 'PATCH',
         headers: { 'User-Agent': ep.ua, 'CF-Client-Version': ep.clientVer, 'Content-Type': 'application/json; charset=UTF-8', Authorization: `Bearer ${obj.token}` },
         body: JSON.stringify({ key: ec.publicKey, key_type: 'secp256r1', tunnel_type: 'masque' }),
-    });
+    };
+    let patchRes = null;
+    let lastPatchErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            patchRes = await fetchWithTimeout(patchUrl, patchInit);
+            if (patchRes.ok || patchRes.status === 429 || patchRes.status < 500) break;
+            lastPatchErr = new Error(`MASQUE 升级失败 HTTP ${patchRes.status}`);
+            lastPatchErr.status = patchRes.status;
+        } catch (e) {
+            lastPatchErr = e;
+        }
+    }
+    if (!patchRes) throw (lastPatchErr || new Error('MASQUE 升级请求失败'));
     if (!patchRes.ok) {
         const err = new Error(`MASQUE 升级失败 HTTP ${patchRes.status}`);
         err.status = patchRes.status;
@@ -1523,7 +1548,8 @@ async function handleSub(request, env, url, ctx) {
     const wgNodes = wgReady && allowedProtos.has('awg') ? await buildWgNodes(wg, settings.wgCount, rng, awgMode, WG_CIDRS, wgV6Prefixes) : [];
     const h2Nodes = mqReady && allowedProtos.has('h2') ? buildMasqueNodes(masque, 'h2', settings.masqueCount, rng, MASQUE_IPS, masqueV6Ips, MASQUE_SNIS) : [];
     const h3Nodes = mqReady && allowedProtos.has('h3') ? buildMasqueNodes(masque, 'h3', settings.masqueCount, rng, MASQUE_IPS, masqueV6Ips, MASQUE_SNIS) : [];
-    const allWarp = [...wgNodes, ...h3Nodes, ...h2Nodes].slice(0, maxNodes);
+    // 先按协议与端口优先级交错排列再去重截断，避免 &max=N 饿死某一协议造成单协议孤立池
+    const allWarp = dedupeNodes(interleaveProtocolNodes(wgNodes, h3Nodes, h2Nodes)).slice(0, maxNodes);
     if (!allWarp.length) return textResp('No nodes matched current query filters.', 400);
 
     const yaml = renderMihomoYaml(allWarp, probeUrl, rulesMode, enableIpv6, adBlock);
@@ -1602,7 +1628,48 @@ function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS,
     }));
 }
 
+function nodePriorityRank(n) {
+    if (n.proto === 'h2' && n.port === 443) return 0;
+    if (n.proto === 'h3' && n.port === 443) return 0;
+    if (n.proto === 'awg' && WG_PORTS_PRIORITY.includes(n.port)) return 0;
+    if ((n.proto === 'h2' || n.proto === 'h3') && MASQUE_PORTS_PRIORITY.includes(n.port)) return 1;
+    return 2;
+}
+
+function interleaveProtocolNodes(wgNodes, h3Nodes, h2Nodes) {
+    const sortByRank = (list) => list.slice().sort((a, b) => nodePriorityRank(a) - nodePriorityRank(b));
+    const buckets = [sortByRank(wgNodes), sortByRank(h3Nodes), sortByRank(h2Nodes)].filter((b) => b.length > 0);
+    const out = [];
+    let idx = 0;
+    while (true) {
+        let added = false;
+        for (const b of buckets) {
+            if (idx < b.length) {
+                out.push(b[idx]);
+                added = true;
+            }
+        }
+        if (!added) break;
+        idx++;
+    }
+    return out;
+}
+
+function dedupeNodes(nodes) {
+    const seen = new Set();
+    const out = [];
+    for (const n of nodes) {
+        if (!n || !n.server || !n.port) continue;
+        const key = `${n.proto}|${String(n.server).toLowerCase()}|${n.port}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(n);
+    }
+    return out;
+}
+
 function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
+    warpNodes = dedupeNodes(warpNodes);
     const usedNames = new Set();
     const uniqueName = (raw) => {
         const base = String(raw || 'node').trim() || 'node';
@@ -1615,9 +1682,13 @@ function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
     };
     for (const n of warpNodes) n.name = uniqueName(n.name);
 
-    const awgNames = warpNodes.filter((n) => n.proto === 'awg').map((n) => n.name);
-    const mqNames = warpNodes.filter((n) => n.proto === 'h2' || n.proto === 'h3').map((n) => n.name);
-    const allNames = warpNodes.map((n) => n.name);
+    const awgNodes = warpNodes.filter((n) => n.proto === 'awg');
+    const h3Nodes = warpNodes.filter((n) => n.proto === 'h3');
+    const h2Nodes = warpNodes.filter((n) => n.proto === 'h2');
+    const awgNames = awgNodes.map((n) => n.name);
+    const mqNames = [...h3Nodes, ...h2Nodes].map((n) => n.name);
+    // 故障转移与全部自动优先交错三协议，避免 UDP 被封锁时顺序耗尽所有 WG 节点才切到 TCP H2:443
+    const balancedNames = interleaveProtocolNodes(awgNodes, h3Nodes, h2Nodes).map((n) => n.name);
 
     const proxyLines = [];
     for (const n of warpNodes) {
@@ -1660,15 +1731,15 @@ function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
     if (mqNames.length) mainRefs.push('⚡ MASQUE自动');
     mainRefs.push('🛟 故障转移');
 
-    groups.push(`  - name: "🚀 节点选择"`, `    type: select`, `    proxies:`, ...[...mainRefs, ...allNames].map((x) => `      - ${yq(x)}`));
-    groups.push(`  - name: "⚡ 全部自动"`, `    type: url-test`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 300`, `    timeout: 3500`, `    max-failed-times: 3`, `    tolerance: 80`, `    lazy: true`, `    proxies:`, ...allNames.map((x) => `      - ${yq(x)}`));
+    groups.push(`  - name: "🚀 节点选择"`, `    type: select`, `    proxies:`, ...[...mainRefs, ...balancedNames].map((x) => `      - ${yq(x)}`));
+    groups.push(`  - name: "⚡ 全部自动"`, `    type: url-test`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 300`, `    timeout: 3500`, `    max-failed-times: 3`, `    tolerance: 80`, `    lazy: true`, `    proxies:`, ...balancedNames.map((x) => `      - ${yq(x)}`));
     if (awgNames.length) {
         groups.push(`  - name: "⚡ AWG自动"`, `    type: url-test`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 300`, `    timeout: 3500`, `    max-failed-times: 3`, `    tolerance: 80`, `    lazy: true`, `    proxies:`, ...awgNames.map((x) => `      - ${yq(x)}`));
     }
     if (mqNames.length) {
         groups.push(`  - name: "⚡ MASQUE自动"`, `    type: url-test`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 300`, `    timeout: 3500`, `    max-failed-times: 3`, `    tolerance: 80`, `    lazy: true`, `    proxies:`, ...mqNames.map((x) => `      - ${yq(x)}`));
     }
-    groups.push(`  - name: "🛟 故障转移"`, `    type: fallback`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 180`, `    timeout: 3500`, `    max-failed-times: 3`, `    lazy: true`, `    proxies:`, ...allNames.map((x) => `      - ${yq(x)}`));
+    groups.push(`  - name: "🛟 故障转移"`, `    type: fallback`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 180`, `    timeout: 3500`, `    max-failed-times: 3`, `    lazy: true`, `    proxies:`, ...balancedNames.map((x) => `      - ${yq(x)}`));
     if (useAdBlock) {
         groups.push(`  - name: "🛡️ 广告拦截"`, `    type: select`, `    proxies:`, `      - REJECT`, `      - DIRECT`);
     }
