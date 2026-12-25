@@ -118,6 +118,12 @@ jobs:
           assert.ok(subCnYaml.includes('network: quic'));
           assert.ok(subCnYaml.includes('respect-rules: true'));
           assert.ok(subCnYaml.includes('https://1.1.1.1/dns-query'));
+          assert.ok(subCnYaml.includes('2606:4700:100:'));
+          assert.ok(subCnYaml.includes('2606:4700:103::1'));
+
+          const subV4Only = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&ipv6=0`), env, ctx)).text();
+          assert.ok(!subV4Only.includes('server: "2606:4700:100:'));
+          assert.ok(!subV4Only.includes('server: "2606:4700:103::'));
 
           const res304 = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}`, { headers: { 'If-None-Match': etag } }), env, ctx);
           assert.equal(res304.status, 304);

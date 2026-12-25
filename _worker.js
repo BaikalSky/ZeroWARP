@@ -29,13 +29,15 @@ const REG_ENDPOINTS = [
 ];
 
 const WG_CIDRS = [
-    '162.159.192', '162.159.193', '162.159.195', '162.159.204',
+    '162.159.192', '162.159.193', '162.159.195', '162.159.197', '162.159.204',
     '188.114.96', '188.114.97', '188.114.98', '188.114.99',
 ];
+const WG_V6_PREFIXES = ['2606:4700:100'];
 const WG_PORTS_PRIORITY = [2408, 4500];
 const WG_PORTS_SECONDARY = [500, 1701];
 
 const MASQUE_IPS = ['162.159.198.1', '162.159.198.2', '162.159.199.1', '162.159.199.2'];
+const MASQUE_V6_IPS = ['2606:4700:103::1', '2606:4700:103::2'];
 const MASQUE_PORTS_PRIORITY = [443, 8443, 4443, 4500];
 const MASQUE_PORTS_SECONDARY = [500, 1701, 8095];
 const MASQUE_SNIS = ['consumer-masque.cloudflareclient.com'];
@@ -927,7 +929,9 @@ async function handleStatus(env, url, adminPath) {
         regCooldown,
         pools: {
             wgCidrs: { count: pools.wgCidrs.list.length, custom: pools.wgCidrs.custom, invalidCount: pools.wgCidrs.invalidCount },
+            wgV6Prefixes: { count: pools.wgV6Prefixes.list.length, custom: pools.wgV6Prefixes.custom, invalidCount: pools.wgV6Prefixes.invalidCount },
             masqueIps: { count: pools.masqueIps.list.length, custom: pools.masqueIps.custom, invalidCount: pools.masqueIps.invalidCount },
+            masqueV6Ips: { count: pools.masqueV6Ips.list.length, custom: pools.masqueV6Ips.custom, invalidCount: pools.masqueV6Ips.invalidCount },
             regEndpoints: { count: pools.regEndpoints.list.length, custom: pools.regEndpoints.custom, invalidCount: pools.regEndpoints.invalidCount },
         },
         email: {
@@ -1013,11 +1017,11 @@ async function handleDiag(request, env, selfHost) {
     }
 
     const pools = getPoolConfig(env, selfHost);
-    const poolInvalid = pools.wgCidrs.invalidCount + pools.masqueIps.invalidCount + pools.regEndpoints.invalidCount;
+    const poolInvalid = pools.wgCidrs.invalidCount + pools.wgV6Prefixes.invalidCount + pools.masqueIps.invalidCount + pools.masqueV6Ips.invalidCount + pools.regEndpoints.invalidCount;
     checks.push({
         name: '端点与 IP 池配置',
         ok: poolInvalid === 0,
-        detail: `WG_CIDRS=${pools.wgCidrs.list.length}${pools.wgCidrs.custom ? '(自定义)' : ''}, MASQUE_IPS=${pools.masqueIps.list.length}${pools.masqueIps.custom ? '(自定义)' : ''}, REG=${pools.regEndpoints.list.length}${pools.regEndpoints.custom ? '(自定义)' : ''}${poolInvalid ? `, 忽略无效项=${poolInvalid}` : ''}`,
+        detail: `WG=${pools.wgCidrs.list.length}v4/${pools.wgV6Prefixes.list.length}v6, MASQUE=${pools.masqueIps.list.length}v4/${pools.masqueV6Ips.list.length}v6, REG=${pools.regEndpoints.list.length}${pools.regEndpoints.custom ? '(自定义)' : ''}${poolInvalid ? `, 忽略无效项=${poolInvalid}` : ''}`,
     });
 
     try {
@@ -1294,10 +1298,42 @@ function parseRegEndpoints(raw, selfHost) {
     return { list: valid, custom: true, invalidCount };
 }
 
+function parseWgV6Prefixes(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return { list: WG_V6_PREFIXES, custom: false, invalidCount: 0 };
+    const seen = new Set();
+    let invalidCount = 0;
+    for (const token of text.split(',')) {
+        const s = token.trim().toLowerCase().replace(/::\/48$|::$/, '');
+        if (!s) continue;
+        if (/^[0-9a-f]{1,4}(:[0-9a-f]{1,4}){2}$/.test(s)) seen.add(s);
+        else invalidCount++;
+    }
+    if (!seen.size) return { list: WG_V6_PREFIXES, custom: false, invalidCount };
+    return { list: [...seen], custom: true, invalidCount };
+}
+
+function parseMasqueV6Ips(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return { list: MASQUE_V6_IPS, custom: false, invalidCount: 0 };
+    const seen = new Set();
+    let invalidCount = 0;
+    for (const token of text.split(',')) {
+        const s = token.trim().toLowerCase().replace(/^\[|\]$/g, '');
+        if (!s) continue;
+        if (expandIpv6(s)) seen.add(s);
+        else invalidCount++;
+    }
+    if (!seen.size) return { list: MASQUE_V6_IPS, custom: false, invalidCount };
+    return { list: [...seen], custom: true, invalidCount };
+}
+
 function getPoolConfig(env, selfHost) {
     return {
         wgCidrs: parseWgCidrs(env?.WG_CIDRS),
+        wgV6Prefixes: parseWgV6Prefixes(env?.WG_V6_PREFIXES),
         masqueIps: parseMasqueIps(env?.MASQUE_IPS),
+        masqueV6Ips: parseMasqueV6Ips(env?.MASQUE_V6_IPS),
         regEndpoints: parseRegEndpoints(env?.REG_ENDPOINTS, selfHost),
     };
 }
@@ -1582,7 +1618,9 @@ async function handleSub(request, env, url, ctx) {
 
     const pools = getPoolConfig(env, url.hostname);
     const wgCidrs = pools.wgCidrs.list;
+    const wgV6Prefixes = enableIpv6 ? pools.wgV6Prefixes.list : [];
     const masqueIps = pools.masqueIps.list;
+    const masqueV6Ips = enableIpv6 ? pools.masqueV6Ips.list : [];
 
     let etag = null;
     if (!forceRefresh) {
@@ -1593,7 +1631,8 @@ async function handleSub(request, env, url, ctx) {
             [...allowedProtos].sort().join(','), awgMode, rulesMode,
             adBlock ? '1' : '0', enableIpv6 ? '1' : '0',
             maxNodes, probeUrl, settings.wgCount, settings.masqueCount,
-            wgCidrs.join(','), masqueIps.join(','),
+            wgCidrs.join(','), wgV6Prefixes.join(','),
+            masqueIps.join(','), masqueV6Ips.join(','),
         ].join('|');
         const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(etagInput));
         etag = `"zw-${bytesToHex(new Uint8Array(hashBuf).slice(0, 12))}"`;
@@ -1619,9 +1658,9 @@ async function handleSub(request, env, url, ctx) {
     ctx.waitUntil(recordAuditThrottled(env, request, url));
 
     const rng = forceRefresh ? null : mulberry32(fnv1a32(effectiveSeed));
-    const wgNodes = wgReady && allowedProtos.has('awg') ? await buildWgNodes(wg, settings.wgCount, rng, awgMode, wgCidrs) : [];
-    const h2Nodes = mqReady && allowedProtos.has('h2') ? buildMasqueNodes(masque, 'h2', settings.masqueCount, rng, masqueIps) : [];
-    const h3Nodes = mqReady && allowedProtos.has('h3') ? buildMasqueNodes(masque, 'h3', settings.masqueCount, rng, masqueIps) : [];
+    const wgNodes = wgReady && allowedProtos.has('awg') ? await buildWgNodes(wg, settings.wgCount, rng, awgMode, wgCidrs, wgV6Prefixes) : [];
+    const h2Nodes = mqReady && allowedProtos.has('h2') ? buildMasqueNodes(masque, 'h2', settings.masqueCount, rng, masqueIps, masqueV6Ips) : [];
+    const h3Nodes = mqReady && allowedProtos.has('h3') ? buildMasqueNodes(masque, 'h3', settings.masqueCount, rng, masqueIps, masqueV6Ips) : [];
     const allWarp = [...wgNodes, ...h3Nodes, ...h2Nodes].slice(0, maxNodes);
     if (!allWarp.length) return textResp('No nodes matched current query filters.', 400);
 
@@ -1650,29 +1689,52 @@ async function recordAuditThrottled(env, request, url) {
     }
 }
 
-async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS) {
+async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS, wgV6Prefixes = []) {
     const slots = pickStratifiedWgSlots(wgCidrs, WG_PORTS_PRIORITY, WG_PORTS_SECONDARY, targetCount, rng);
+    if (wgV6Prefixes.length) {
+        const v6Count = Math.min(2, Math.max(1, Math.floor(targetCount / 8)));
+        const prioPorts = shuffle(WG_PORTS_PRIORITY.slice(), rng);
+        for (let i = 0; i < v6Count; i++) {
+            const pfx = wgV6Prefixes[i % wgV6Prefixes.length];
+            const host = `${pfx}:${randInt(0, 0xffff, rng).toString(16)}::${randInt(1, 0xfffe, rng).toString(16)}`;
+            slots.push({ host, port: prioPorts[i % prioPorts.length], tier: 'priority', proto: 'AWG', v6: true, idx: i + 1 });
+        }
+    }
     const enc = new TextEncoder();
     const reserved = Array.isArray(wg.reserved) && wg.reserved.length === 3 ? wg.reserved : [0, 0, 0];
     return await Promise.all(slots.map(async (ep) => {
         const awgOpt = awgMode === 'off'
             ? null
             : computeAwgParams(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(`${wg.privateKey}|${ep.host}:${ep.port}|${awgMode}`))), awgMode);
+        const name = ep.v6
+            ? `AWG6-${ep.port}-${ep.idx}`
+            : `AWG-${ep.host.split('.').slice(-2).join('.')}-${ep.port}`;
         return {
-            proto: 'awg', name: `AWG-${ep.host.split('.').slice(-2).join('.')}-${ep.port}`,
+            proto: 'awg', name,
             server: ep.host, port: ep.port, privateKey: wg.privateKey, peerPublicKey: wg.peerPublicKey,
             ipv4: wg.ipv4, ipv6: wg.ipv6, reserved, awgOpt,
         };
     }));
 }
 
-function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS) {
+function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS, masqueV6Ips = []) {
     const slots = pickStratifiedMasqueSlots(masqueIps, MASQUE_PORTS_PRIORITY, MASQUE_PORTS_SECONDARY, targetCount, rng);
+    if (masqueV6Ips.length) {
+        const v6Count = Math.min(masqueV6Ips.length, Math.max(1, Math.floor(targetCount / 4)));
+        const prioPorts = [MASQUE_PORTS_PRIORITY[0]].concat(shuffle(MASQUE_PORTS_PRIORITY.slice(1), rng));
+        for (let i = 0; i < v6Count; i++) {
+            const host = masqueV6Ips[i];
+            slots.push({ host, port: prioPorts[i % prioPorts.length], tier: 'priority', proto: 'MASQUE', v6: true, idx: i + 1 });
+        }
+    }
     const prefix = network === 'h2' ? 'MASQUE_H2' : 'MASQUE_H3';
     const mqPriv = ensureSec1P256(mq.privateKey);
     const mqPub = normalizePemKey(mq.peerPublicKey);
     return slots.map((ep) => ({
-        proto: network, name: `${prefix}-${ep.host.split('.').slice(-2).join('.')}-${ep.port}`,
+        proto: network,
+        name: ep.v6
+            ? `${prefix}_V6-${ep.host.split(':').pop() || ep.idx}-${ep.port}`
+            : `${prefix}-${ep.host.split('.').slice(-2).join('.')}-${ep.port}`,
         server: ep.host, port: ep.port, privateKey: mqPriv, peerPublicKey: mqPub,
         ipv4: mq.ipv4, ipv6: mq.ipv6, sni: MASQUE_SNIS[randInt(0, MASQUE_SNIS.length - 1, rng)], network,
     }));
