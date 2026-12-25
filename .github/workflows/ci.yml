@@ -167,6 +167,45 @@ jobs:
             headers: { Cookie: sidCookie },
           }), env, ctx)).status, 401);
 
+          // 5c. 500 错误脱敏（reqId）与注册冷却/退避机制校验
+          const boomEnv = {
+            ...env,
+            KV: {
+              ...env.KV,
+              async get(k, type) {
+                if (k === 'warp:wg:v2') throw new Error('SENSITIVE_INTERNAL_KV_DETAIL');
+                return env.KV.get(k, type);
+              },
+            },
+          };
+          const boomRes = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}`), boomEnv, ctx);
+          assert.equal(boomRes.status, 500);
+          assert.ok(boomRes.headers.get('x-request-id'));
+          const boomJson = await boomRes.json();
+          assert.equal(boomJson.error, 'Internal Server Error');
+          assert.equal(boomJson.reqId, boomRes.headers.get('x-request-id'));
+          assert.ok(!JSON.stringify(boomJson).includes('SENSITIVE_INTERNAL_KV_DETAIL'));
+
+          const coolingStore = new Map(store);
+          coolingStore.set('obs:regCooldown:v1', JSON.stringify({ fails: 2, rateLimited: true, lastError: 'HTTP 429', lastAt: Date.now(), nextAllowedAt: Date.now() + 120000 }));
+          const coolEnv = {
+            ...env,
+            KV: {
+              async get(k, type) { const v = coolingStore.get(k) ?? null; return v && type === 'json' ? JSON.parse(v) : v; },
+              async put(k, v) { coolingStore.set(k, v); },
+              async delete(k) { coolingStore.delete(k); },
+            },
+          };
+          const coolRegRes = await worker.fetch(new Request('https://ci.example.com/api/register', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', Authorization: `Bearer ${env.ADMIN}` },
+            body: JSON.stringify({ type: 'wg' }),
+          }), coolEnv, ctx);
+          assert.equal(coolRegRes.status, 429);
+          assert.ok(parseInt(coolRegRes.headers.get('retry-after') || '0', 10) > 0);
+          const coolRegJson = await coolRegRes.json();
+          assert.equal(coolRegJson.cooldown, true);
+
           // 6. 渲染默认 cn + adBlock 与 3 种 minimal YAML 供 mihomo -t 真机校验
           for (const [name, qs] of [['cn', ''], ['balanced', '&rules=minimal'], ['off', '&rules=minimal&awg=off'], ['strong', '&rules=minimal&awg=strong']]) {
             const res = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}${qs}`), env, ctx);

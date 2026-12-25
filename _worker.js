@@ -49,6 +49,7 @@ const KV_KEYS = {
     LAST_BACKUP_MAIL: 'obs:lastBackupMail:v1',
     LAST_ALERT_MAIL: 'obs:lastCronAlert:v1',
     SESSION_EPOCH: 'auth:sessionEpoch:v1',
+    REG_COOLDOWN: 'obs:regCooldown:v1',
     FAIL_PREFIX: 'auth:fail:',
 };
 
@@ -61,6 +62,10 @@ const BACKUP_INTERVAL_MS = 7 * 86400 * 1000;
 const CRON_ALERT_THROTTLE_MS = 86400 * 1000;
 const ROTATE_BUCKET_MS = 6 * 3600 * 1000;
 const FETCH_TIMEOUT_MS = 10000;
+const REG_COOLDOWN_BASE_SEC = 60;
+const REG_COOLDOWN_RATE_LIMIT_MIN_SEC = 300;
+const REG_COOLDOWN_MAX_SEC = 6 * 3600;
+const REG_COOLDOWN_TTL_SEC = 86400;
 const MAX_JSON_BYTES = 65536;
 const MIN_ADMIN_LEN = 8;
 const DEFAULT_WG_PEER_PUB = 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=';
@@ -334,6 +339,9 @@ function normalizeAdminPath(raw) {
 
 export default {
     async fetch(request, env, ctx) {
+        const reqId = makeReqId();
+        const startedAt = Date.now();
+        const cf = /** @type {any} */ (request).cf || {};
         const url = new URL(request.url);
         const path = url.pathname;
         const method = request.method;
@@ -445,8 +453,11 @@ export default {
                     const body = await safeJson(request);
                     if (body === null) return jsonResp({ error: 'Invalid or oversized JSON' }, 400);
                     const type = ['all', 'wg', 'masque'].includes(body?.type) ? body.type : 'all';
-                    const resp = await handleRegister(env, type);
-                    ctx.waitUntil(sendSecurityAlert(env, request, 'WARP 凭证重新注册', `已更新凭证类型：${type}`));
+                    const force = body?.force === true;
+                    const resp = await handleRegister(env, type, { force, reqId });
+                    if (resp.status === 200) {
+                        ctx.waitUntil(sendSecurityAlert(env, request, 'WARP 凭证重新注册', `已更新凭证类型：${type}`));
+                    }
                     return resp;
                 }
                 if (path === '/api/settings' && method === 'GET') {
@@ -503,8 +514,16 @@ export default {
 
             return textResp('Not Found', 404);
         } catch (err) {
-            console.error('[ZeroWARP fetch]', err?.message || err);
-            return jsonResp({ error: err?.message || 'Internal Server Error' }, 500);
+            logEvent('error', 'fetch_unhandled', {
+                reqId,
+                method,
+                path,
+                status: 500,
+                latencyMs: Date.now() - startedAt,
+                colo: cf.colo || '-',
+                error: String(err?.message || err),
+            });
+            return jsonResp({ error: 'Internal Server Error', reqId }, 500, { 'x-request-id': reqId });
         }
     },
 
@@ -515,29 +534,47 @@ export default {
             const notes = [];
             let hadError = false;
             try {
-                const [wg, mq] = await Promise.all([
+                const [wg, mq, cooldown] = await Promise.all([
                     env.KV.get(KV_KEYS.WG, 'json'),
                     env.KV.get(KV_KEYS.MASQUE, 'json'),
+                    getRegCooldown(env),
                 ]);
-                if (!isValidWgCred(wg)) {
-                    try {
-                        await env.KV.put(KV_KEYS.WG, JSON.stringify(await registerWireGuard()));
-                        notes.push('WireGuard 凭证缺失，已自动补注册成功。');
-                    } catch (e) {
-                        hadError = true;
-                        notes.push(`WireGuard 自动补注册失败：${e.message}`);
-                        console.error('[ZeroWARP cron wg]', e?.message || e);
+                const needWg = !isValidWgCred(wg);
+                const needMq = !isValidMasqueCred(mq);
+                if ((needWg || needMq) && cooldown?.cooling) {
+                    logEvent('info', 'cron_reg_skipped_cooldown', {
+                        retryAfterSec: cooldown.retryAfterSec,
+                        fails: cooldown.fails,
+                        needWg,
+                        needMq,
+                    });
+                } else {
+                    let anySuccess = false;
+                    if (needWg) {
+                        try {
+                            await env.KV.put(KV_KEYS.WG, JSON.stringify(await registerWireGuard()));
+                            notes.push('WireGuard 凭证缺失，已自动补注册成功。');
+                            anySuccess = true;
+                        } catch (e) {
+                            hadError = true;
+                            await recordRegFailure(env, e);
+                            notes.push(`WireGuard 自动补注册失败：${e.message}`);
+                            logEvent('error', 'cron_reg_wg_failed', { error: String(e?.message || e), rateLimited: isRateLimitError(e) });
+                        }
                     }
-                }
-                if (!isValidMasqueCred(mq)) {
-                    try {
-                        await env.KV.put(KV_KEYS.MASQUE, JSON.stringify(await registerMasque()));
-                        notes.push('MASQUE 凭证缺失，已自动补注册成功。');
-                    } catch (e) {
-                        hadError = true;
-                        notes.push(`MASQUE 自动补注册失败：${e.message}`);
-                        console.error('[ZeroWARP cron masque]', e?.message || e);
+                    if (needMq && !hadError) {
+                        try {
+                            await env.KV.put(KV_KEYS.MASQUE, JSON.stringify(await registerMasque()));
+                            notes.push('MASQUE 凭证缺失，已自动补注册成功。');
+                            anySuccess = true;
+                        } catch (e) {
+                            hadError = true;
+                            await recordRegFailure(env, e);
+                            notes.push(`MASQUE 自动补注册失败：${e.message}`);
+                            logEvent('error', 'cron_reg_masque_failed', { error: String(e?.message || e), rateLimited: isRateLimitError(e) });
+                        }
                     }
+                    if (anySuccess && !hadError) await clearRegCooldown(env);
                 }
 
                 if (notes.length && isEmailConfigured(env)) {
@@ -546,7 +583,7 @@ export default {
                         await sendMail(env, {
                             subject: `[${APP_NAME}] ${hadError ? '自检异常告警' : '凭证自愈通知'}`,
                             text: `${APP_NAME} v${APP_VERSION} 定时自检报告\n时间：${new Date().toISOString()}\n\n${notes.join('\n')}`,
-                        }).catch((e) => console.error('[ZeroWARP cron mail]', e?.message || e));
+                        }).catch((e) => logEvent('error', 'cron_mail_failed', { error: String(e?.message || e) }));
                         if (hadError) {
                             await env.KV.put(KV_KEYS.LAST_ALERT_MAIL, JSON.stringify({ ts: Date.now() }));
                         }
@@ -557,11 +594,11 @@ export default {
                     const last = await env.KV.get(KV_KEYS.LAST_BACKUP_MAIL, 'json');
                     const now = Date.now();
                     if (!last?.ts || now - last.ts >= BACKUP_INTERVAL_MS) {
-                        await sendBackupEmail(env, '', '每周定时自动备份').catch((e) => console.error('[ZeroWARP cron backup]', e?.message || e));
+                        await sendBackupEmail(env, '', '每周定时自动备份').catch((e) => logEvent('error', 'cron_backup_failed', { error: String(e?.message || e) }));
                     }
                 }
             } catch (e) {
-                console.error('[ZeroWARP cron]', e?.message || e);
+                logEvent('error', 'cron_unhandled', { error: String(e?.message || e) });
             }
         })());
     },
@@ -619,7 +656,7 @@ export default {
                     await sendBackupEmail(env, '', '邮件指令触发备份');
                 }
             } catch (e) {
-                console.error('[ZeroWARP email]', e?.message || e);
+                logEvent('error', 'email_cmd_failed', { cmd, error: String(e?.message || e) });
             }
         })());
     },
@@ -664,7 +701,7 @@ async function sendSecurityAlert(env, request, title, detail) {
             text: [`事件：${title}`, `详情：${detail}`, `时间：${new Date().toISOString()}`, `来源 IP：${ip}`, `User-Agent：${ua}`].join('\n'),
         });
     } catch (e) {
-        console.error('[ZeroWARP alert]', e?.message || e);
+        logEvent('error', 'security_alert_failed', { title, error: String(e?.message || e) });
     }
 }
 
@@ -862,13 +899,14 @@ async function hmacSign(message, secret) {
 /* ========================= 状态、深度体检与设置 ========================= */
 
 async function handleStatus(env, url, adminPath) {
-    const [wg, masque, settings, subToken, audit, lastBackup] = await Promise.all([
+    const [wg, masque, settings, subToken, audit, lastBackup, regCooldown] = await Promise.all([
         env.KV.get(KV_KEYS.WG, 'json'),
         env.KV.get(KV_KEYS.MASQUE, 'json'),
         getSettings(env, url.hostname),
         getOrCreateSubToken(env),
         env.KV.get(KV_KEYS.AUDIT, 'json'),
         env.KV.get(KV_KEYS.LAST_BACKUP_MAIL, 'json'),
+        getRegCooldown(env),
     ]);
     const baseSub = `${url.origin}/sub?token=${subToken}`;
     return jsonResp({
@@ -880,6 +918,7 @@ async function handleStatus(env, url, adminPath) {
         masque: isValidMasqueCred(masque) ? { deviceId: String(masque.deviceId || '').slice(0, 8), ipv4: masque.ipv4, ipv6: masque.ipv6, updatedAt: masque.updatedAt } : null,
         settings,
         audit: audit || null,
+        regCooldown,
         email: {
             configured: isEmailConfigured(env),
             from: env.ALERT_FROM ? maskEmail(env.ALERT_FROM) : '',
@@ -1144,21 +1183,99 @@ function ensureSec1P256(keyB64) {
 
 /* ========================= WARP 自动注册 ========================= */
 
-async function handleRegister(env, type) {
+function isRateLimitError(err) {
+    const msg = String(err?.message || err || '');
+    return Boolean(err?.rateLimited || err?.status === 429 || /\b429\b|\b1015\b/.test(msg));
+}
+
+async function getRegCooldown(env) {
+    const raw = await env.KV.get(KV_KEYS.REG_COOLDOWN, 'json');
+    if (!raw || typeof raw !== 'object') return null;
+    const now = Date.now();
+    const nextAllowedAt = Number(raw.nextAllowedAt || 0);
+    const retryAfterSec = nextAllowedAt > now ? Math.ceil((nextAllowedAt - now) / 1000) : 0;
+    return {
+        cooling: retryAfterSec > 0,
+        retryAfterSec,
+        fails: Number(raw.fails || 0),
+        nextAllowedAt: nextAllowedAt || null,
+        lastError: String(raw.lastError || '').slice(0, 120),
+    };
+}
+
+async function recordRegFailure(env, err) {
+    const prev = await env.KV.get(KV_KEYS.REG_COOLDOWN, 'json');
+    const fails = Math.min(20, (Number(prev?.fails) || 0) + 1);
+    const rateLimited = isRateLimitError(err);
+    const expSec = REG_COOLDOWN_BASE_SEC * Math.pow(2, Math.min(fails - 1, 6));
+    const backoffSec = Math.min(
+        REG_COOLDOWN_MAX_SEC,
+        rateLimited ? Math.max(REG_COOLDOWN_RATE_LIMIT_MIN_SEC, expSec) : expSec
+    );
+    const now = Date.now();
+    const payload = {
+        fails,
+        rateLimited,
+        lastError: String(err?.message || err).slice(0, 120),
+        lastAt: now,
+        nextAllowedAt: now + backoffSec * 1000,
+    };
+    await env.KV.put(KV_KEYS.REG_COOLDOWN, JSON.stringify(payload), { expirationTtl: REG_COOLDOWN_TTL_SEC });
+    logEvent('warn', 'reg_cooldown_set', { fails, backoffSec, rateLimited, error: payload.lastError });
+    return { cooling: true, retryAfterSec: backoffSec, fails, nextAllowedAt: payload.nextAllowedAt, lastError: payload.lastError };
+}
+
+async function clearRegCooldown(env) {
+    await env.KV.delete(KV_KEYS.REG_COOLDOWN);
+}
+
+async function handleRegister(env, type, opts = {}) {
+    const force = opts?.force === true;
+    const reqId = opts?.reqId || makeReqId();
+    if (!force) {
+        const cd = await getRegCooldown(env);
+        if (cd?.cooling) {
+            logEvent('warn', 'reg_blocked_cooldown', { reqId, type, retryAfterSec: cd.retryAfterSec, fails: cd.fails });
+            return jsonResp(
+                { error: `注册冷却中，请 ${cd.retryAfterSec} 秒后再试`, retryAfterSec: cd.retryAfterSec, cooldown: true, reqId },
+                429,
+                { 'retry-after': String(cd.retryAfterSec), 'x-request-id': reqId }
+            );
+        }
+    }
+
     const result = {};
-    if (type === 'all' || type === 'wg') {
-        if (!PENDING.wg) PENDING.wg = registerWireGuard().finally(() => { PENDING.wg = null; });
-        const wg = await PENDING.wg;
-        await env.KV.put(KV_KEYS.WG, JSON.stringify(wg));
-        result.wg = { deviceId: wg.deviceId.slice(0, 8), ipv4: wg.ipv4, ipv6: wg.ipv6 };
+    try {
+        if (type === 'all' || type === 'wg') {
+            if (!PENDING.wg) PENDING.wg = registerWireGuard().finally(() => { PENDING.wg = null; });
+            const wg = await PENDING.wg;
+            await env.KV.put(KV_KEYS.WG, JSON.stringify(wg));
+            result.wg = { deviceId: wg.deviceId.slice(0, 8), ipv4: wg.ipv4, ipv6: wg.ipv6 };
+        }
+        if (type === 'all' || type === 'masque') {
+            if (!PENDING.masque) PENDING.masque = registerMasque().finally(() => { PENDING.masque = null; });
+            const mq = await PENDING.masque;
+            await env.KV.put(KV_KEYS.MASQUE, JSON.stringify(mq));
+            result.masque = { deviceId: mq.deviceId.slice(0, 8), ipv4: mq.ipv4, ipv6: mq.ipv6 };
+        }
+        await clearRegCooldown(env);
+        logEvent('info', 'reg_success', { reqId, type });
+        return jsonResp({ ok: true, result });
+    } catch (err) {
+        const cd = await recordRegFailure(env, err);
+        const rateLimited = isRateLimitError(err);
+        logEvent('error', 'reg_failed', { reqId, type, rateLimited, retryAfterSec: cd.retryAfterSec, error: String(err?.message || err) });
+        return jsonResp(
+            {
+                error: rateLimited ? '上游注册接口限流，已进入冷却退避' : 'WARP 注册失败，已进入冷却退避',
+                retryAfterSec: cd.retryAfterSec,
+                cooldown: true,
+                reqId,
+            },
+            rateLimited ? 429 : 502,
+            { 'retry-after': String(cd.retryAfterSec), 'x-request-id': reqId }
+        );
     }
-    if (type === 'all' || type === 'masque') {
-        if (!PENDING.masque) PENDING.masque = registerMasque().finally(() => { PENDING.masque = null; });
-        const mq = await PENDING.masque;
-        await env.KV.put(KV_KEYS.MASQUE, JSON.stringify(mq));
-        result.masque = { deviceId: mq.deviceId.slice(0, 8), ipv4: mq.ipv4, ipv6: mq.ipv6 };
-    }
-    return jsonResp({ ok: true, result });
 }
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
@@ -1188,6 +1305,7 @@ async function generateP256Pair() {
 async function cfRegPost(bodyObj) {
     const order = shuffle([...REG_ENDPOINTS]);
     let lastErr = '';
+    let sawRateLimit = false;
     for (const ep of order) {
         try {
             const res = await fetchWithTimeout(`${ep.base}/${ep.ver}/reg`, {
@@ -1195,14 +1313,23 @@ async function cfRegPost(bodyObj) {
                 headers: { 'User-Agent': ep.ua, 'CF-Client-Version': ep.clientVer, 'Content-Type': 'application/json; charset=UTF-8' },
                 body: JSON.stringify(bodyObj),
             });
-            if (!res.ok) { lastErr = `${ep.ver} HTTP ${res.status}`; continue; }
+            if (!res.ok) {
+                if (res.status === 429) sawRateLimit = true;
+                lastErr = `${ep.ver} HTTP ${res.status}`;
+                continue;
+            }
             const data = await res.json();
             const obj = data.result || data;
             if (obj?.id && obj?.token) return { obj, ep };
             lastErr = `${ep.ver} invalid response`;
         } catch (e) { lastErr = `${ep.ver} ${e.message}`; }
     }
-    throw new Error(`WARP 注册失败（可能触发 CF 1015 限流）：${lastErr}`);
+    const err = new Error(`WARP 注册失败（可能触发 CF 1015 限流）：${lastErr}`);
+    if (sawRateLimit) {
+        err.status = 429;
+        err.rateLimited = true;
+    }
+    throw err;
 }
 
 async function registerWireGuard() {
@@ -1237,7 +1364,12 @@ async function registerMasque() {
         headers: { 'User-Agent': ep.ua, 'CF-Client-Version': ep.clientVer, 'Content-Type': 'application/json; charset=UTF-8', Authorization: `Bearer ${obj.token}` },
         body: JSON.stringify({ key: ec.publicKey, key_type: 'secp256r1', tunnel_type: 'masque' }),
     });
-    if (!patchRes.ok) throw new Error(`MASQUE 升级失败 HTTP ${patchRes.status}`);
+    if (!patchRes.ok) {
+        const err = new Error(`MASQUE 升级失败 HTTP ${patchRes.status}`);
+        err.status = patchRes.status;
+        if (patchRes.status === 429) err.rateLimited = true;
+        throw err;
+    }
     const patchJson = await patchRes.json();
     const resObj = patchJson.result || patchJson;
     const peer = resObj?.config?.peers?.[0] || {};
@@ -1380,7 +1512,7 @@ async function recordAuditThrottled(env, request, url) {
             query: url.search.replace(/token=[^&]+/, 'token=***'),
         }));
     } catch (e) {
-        console.error('[ZeroWARP audit]', e?.message || e);
+        logEvent('error', 'audit_write_failed', { error: String(e?.message || e) });
     }
 }
 
@@ -1521,6 +1653,13 @@ function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
 
 /* ========================= 工具函数 ========================= */
 
+function makeReqId() { return bytesToHex(crypto.getRandomValues(new Uint8Array(6))); }
+function logEvent(level, event, fields = {}) {
+    const line = JSON.stringify({ ts: new Date().toISOString(), app: APP_NAME, version: APP_VERSION, level, event, ...fields });
+    if (level === 'error') console.error(line);
+    else if (level === 'warn') console.warn(line);
+    else console.log(line);
+}
 function yq(s) { return JSON.stringify(String(s ?? '')); }
 function escHtml(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 function clampInt(v, min, max, fallback) { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback; }
