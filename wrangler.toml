@@ -19,6 +19,7 @@ crons = ["0 20 * * *"]
 #   WG_V6_PREFIXES -> 自定义 WG IPv6 /48 前缀池，逗号分隔（可选，如 2606:4700:100）
 #   MASQUE_IPS     -> 自定义 MASQUE IPv4 池，逗号分隔（可选，如 162.159.198.1,162.159.199.1）
 #   MASQUE_V6_IPS  -> 自定义 MASQUE IPv6 池，逗号分隔（可选，如 2606:4700:103::1,2606:4700:103::2）
+#   MASQUE_SNIS    -> 自定义 MASQUE SNI 池，逗号分隔（可选，如 consumer-masque.cloudflareclient.com,zt-masque.cloudflareclient.com）
 #   REG_ENDPOINTS  -> 自定义注册 HTTPS 端点（可选，逗号分隔 URL 或 JSON 数组）
 #
 # Send Email Binding（可选）：
