@@ -21,10 +21,22 @@ jobs:
         run: node --check _worker.js
 
       - name: Install mihomo
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VER=$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | grep -oE '"tag_name":\s*"[^"]+"' | cut -d'"' -f4)
+          VER=$(curl -fsSLI -o /dev/null -w '%{url_effective}' --retry 3 --retry-delay 2 \
+            https://github.com/MetaCubeX/mihomo/releases/latest | sed 's|.*/tag/||')
+          if [ -z "$VER" ] || [ "$VER" = "https://github.com/MetaCubeX/mihomo/releases/latest" ]; then
+            VER=$(curl -fsSL --retry 3 --retry-delay 2 \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              https://api.github.com/repos/MetaCubeX/mihomo/releases/latest \
+              | grep -oE '"tag_name":\s*"[^"]+"' | cut -d'"' -f4)
+          fi
+          test -n "$VER" || { echo "Failed to resolve latest mihomo release tag"; exit 1; }
           echo "Testing with mihomo ${VER}"
-          curl -fsSL "https://github.com/MetaCubeX/mihomo/releases/download/${VER}/mihomo-linux-amd64-${VER}.gz" -o mihomo.gz
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://github.com/MetaCubeX/mihomo/releases/download/${VER}/mihomo-linux-amd64-${VER}.gz" -o mihomo.gz
           gunzip -f mihomo.gz
           chmod +x mihomo
           ./mihomo -v
