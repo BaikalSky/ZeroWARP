@@ -112,7 +112,7 @@ jobs:
           const hJson = await hRes.json();
           assert.equal(hJson.ok, true);
           assert.equal(hJson.app, 'ZeroWARP');
-          assert.equal(hJson.version, '1.7.2');
+          assert.equal(hJson.version, '1.7.3');
           assert.equal(hJson.wgReady, true);
           assert.equal(hJson.masqueReady, true);
           assert.equal(hJson.regCoolingDown, false);
@@ -141,10 +141,18 @@ jobs:
           assert.ok(subCnYaml.includes('2606:4700:100:'));
           assert.ok(subCnYaml.includes('2606:4700:103::1'));
 
+          assert.ok(subCnYaml.includes('name: "⚡ H3自动"'));
+          assert.ok(subCnYaml.includes('name: "⚡ H2自动"'));
           const subV4Only = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&ipv6=0`), env, ctx)).text();
           assert.ok(!subV4Only.includes('server: "2606:4700:100:'));
           assert.ok(!subV4Only.includes('server: "2606:4700:103::'));
           assert.ok(!subV4Only.includes('server: "2606:4700:104::'));
+          assert.ok(!subV4Only.includes('    ipv6: '));
+          assert.ok(subV4Only.includes("allowed-ips: ['0.0.0.0/0']"));
+          const subPrio = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&tier=priority`), env, ctx)).text();
+          assert.ok(!subPrio.includes('port: 8095'));
+          assert.ok(!subPrio.includes('port: 1701'));
+          assert.ok(!subPrio.includes('port: 500'));
 
           const res304 = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}`, { headers: { 'If-None-Match': etag } }), env, ctx);
           assert.equal(res304.status, 304);

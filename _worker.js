@@ -1,5 +1,5 @@
 /**
- * ZeroWARP v1.7.2 — Hardened Unified Core & Arcade Edition
+ * ZeroWARP v1.7.3 — Hardened Unified Core & Arcade Edition
  * (Public Arcade `/` · Hidden Admin `/admin` · Default AdBlock · Full-Port Stratified · Cron + Email Ops)
  *
  * 必需绑定：
@@ -18,7 +18,7 @@
  */
 
 const APP_NAME = 'ZeroWARP';
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.7.3';
 const DEFAULT_ADMIN_PATH = '/admin';
 
 const REG_ENDPOINTS = [
@@ -32,7 +32,7 @@ const WG_CIDRS = [
     '162.159.192', '162.159.193', '162.159.195', '162.159.197', '162.159.204',
     '188.114.96', '188.114.97', '188.114.98', '188.114.99',
 ];
-const WG_V6_PREFIXES = ['2606:4700:100'];
+const WG_V6_PREFIXES = ['2606:4700:100', '2606:4700:d0', '2606:4700:d1'];
 const WG_PORTS_PRIORITY = [2408, 4500];
 const WG_PORTS_SECONDARY = [500, 1701];
 
@@ -1249,10 +1249,11 @@ async function recordRegFailure(env, err) {
     const fails = Math.min(20, (Number(prev?.fails) || 0) + 1);
     const rateLimited = isRateLimitError(err);
     const expSec = REG_COOLDOWN_BASE_SEC * Math.pow(2, Math.min(fails - 1, 6));
-    const backoffSec = Math.min(
-        REG_COOLDOWN_MAX_SEC,
-        rateLimited ? Math.max(REG_COOLDOWN_RATE_LIMIT_MIN_SEC, expSec) : expSec
-    );
+    const hintedSec = Number(err?.retryAfterSec || 0);
+    const rawBackoff = rateLimited
+        ? Math.max(REG_COOLDOWN_RATE_LIMIT_MIN_SEC, expSec, Number.isFinite(hintedSec) ? hintedSec : 0)
+        : expSec;
+    const backoffSec = Math.min(REG_COOLDOWN_MAX_SEC, rawBackoff);
     const now = Date.now();
     const payload = {
         fails,
@@ -1347,6 +1348,7 @@ async function cfRegPost(bodyObj) {
     const order = shuffle([...REG_ENDPOINTS]);
     let lastErr = '';
     let sawRateLimit = false;
+    let maxRetryAfterSec = 0;
     for (const ep of order) {
         try {
             const res = await fetchWithTimeout(`${ep.base}/${ep.ver}/reg`, {
@@ -1355,7 +1357,11 @@ async function cfRegPost(bodyObj) {
                 body: JSON.stringify(bodyObj),
             });
             if (!res.ok) {
-                if (res.status === 429) sawRateLimit = true;
+                if (res.status === 429) {
+                    sawRateLimit = true;
+                    const ra = parseInt(res.headers.get('Retry-After') || '0', 10);
+                    if (Number.isFinite(ra) && ra > maxRetryAfterSec) maxRetryAfterSec = ra;
+                }
                 lastErr = `${ep.ver} HTTP ${res.status}`;
                 continue;
             }
@@ -1369,17 +1375,29 @@ async function cfRegPost(bodyObj) {
     if (sawRateLimit) {
         err.status = 429;
         err.rateLimited = true;
+        if (maxRetryAfterSec > 0) err.retryAfterSec = maxRetryAfterSec;
     }
     throw err;
 }
 
 async function registerWireGuard() {
     const keys = await generateX25519Pair();
-    const { obj } = await cfRegPost({
+    const { obj, ep } = await cfRegPost({
         key: keys.publicKey, key_type: 'curve25519', tunnel_type: 'wireguard',
         fcm_token: '', install_id: '', locale: 'en_US', model: 'PC', os_version: '',
         serial_number: bytesToHex(crypto.getRandomValues(new Uint8Array(8))), tos: new Date().toISOString(),
     });
+    if (obj.warp_enabled === false && obj.id && obj.token) {
+        try {
+            await fetchWithTimeout(`${ep.base}/${ep.ver}/reg/${obj.id}`, {
+                method: 'PATCH',
+                headers: { 'User-Agent': ep.ua, 'CF-Client-Version': ep.clientVer, 'Content-Type': 'application/json; charset=UTF-8', Authorization: `Bearer ${obj.token}` },
+                body: JSON.stringify({ warp_enabled: true }),
+            });
+        } catch (e) {
+            logEvent('warn', 'wg_enable_patch_failed', { error: String(e?.message || e) });
+        }
+    }
     const peer = obj?.config?.peers?.[0] || {};
     const addrs = obj?.config?.interface?.addresses || {};
     const cred = {
@@ -1507,6 +1525,7 @@ async function handleSub(request, env, url, ctx) {
     const ipv6Param = url.searchParams.get('ipv6');
     const enableIpv6 = ipv6Param !== null ? ipv6Param !== '0' : settings.enableIpv6;
     const maxNodes = url.searchParams.has('max') ? clampInt(url.searchParams.get('max'), 1, 96, 32) : 999;
+    const priorityOnly = (url.searchParams.get('tier') || '').toLowerCase() === 'priority';
     const probeParam = url.searchParams.get('probe');
     const probeUrl = probeParam ? sanitizeProbeUrl(probeParam, url.hostname) : settings.probeUrl;
 
@@ -1526,6 +1545,7 @@ async function handleSub(request, env, url, ctx) {
             mqReady ? masque.updatedAt || masque.deviceId : '',
             [...allowedProtos].sort().join(','), awgMode, rulesMode,
             adBlock ? '1' : '0', enableIpv6 ? '1' : '0',
+            priorityOnly ? 'prio' : 'all',
             maxNodes, probeUrl, settings.wgCount, settings.masqueCount,
             WG_CIDRS.join(','), wgV6Prefixes.join(','),
             MASQUE_IPS.join(','), masqueV6Ips.join(','), MASQUE_SNIS.join(','), MASQUE_H2_SNIS.join(','),
@@ -1554,9 +1574,9 @@ async function handleSub(request, env, url, ctx) {
     ctx.waitUntil(recordAuditThrottled(env, request, url));
 
     const rng = forceRefresh ? null : mulberry32(fnv1a32(effectiveSeed));
-    const wgNodes = wgReady && allowedProtos.has('awg') ? await buildWgNodes(wg, settings.wgCount, rng, awgMode, WG_CIDRS, wgV6Prefixes) : [];
-    const h2Nodes = mqReady && allowedProtos.has('h2') ? buildMasqueNodes(masque, 'h2', settings.masqueCount, rng, MASQUE_IPS, masqueV6Ips, MASQUE_SNIS) : [];
-    const h3Nodes = mqReady && allowedProtos.has('h3') ? buildMasqueNodes(masque, 'h3', settings.masqueCount, rng, MASQUE_IPS, masqueV6Ips, MASQUE_SNIS) : [];
+    const wgNodes = wgReady && allowedProtos.has('awg') ? await buildWgNodes(wg, settings.wgCount, rng, awgMode, WG_CIDRS, wgV6Prefixes, priorityOnly) : [];
+    const h2Nodes = mqReady && allowedProtos.has('h2') ? buildMasqueNodes(masque, 'h2', settings.masqueCount, rng, MASQUE_IPS, masqueV6Ips, MASQUE_SNIS, priorityOnly) : [];
+    const h3Nodes = mqReady && allowedProtos.has('h3') ? buildMasqueNodes(masque, 'h3', settings.masqueCount, rng, MASQUE_IPS, masqueV6Ips, MASQUE_SNIS, priorityOnly) : [];
     // 先按协议与端口优先级交错排列再去重截断，避免 &max=N 饿死某一协议造成单协议孤立池
     const allWarp = dedupeNodes(interleaveProtocolNodes(wgNodes, h3Nodes, h2Nodes)).slice(0, maxNodes);
     if (!allWarp.length) return textResp('No nodes matched current query filters.', 400);
@@ -1586,15 +1606,18 @@ async function recordAuditThrottled(env, request, url) {
     }
 }
 
-async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS, wgV6Prefixes = []) {
-    const slots = pickStratifiedWgSlots(wgCidrs, WG_PORTS_PRIORITY, WG_PORTS_SECONDARY, targetCount, rng);
+async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS, wgV6Prefixes = [], priorityOnly = false) {
+    const secPorts = priorityOnly ? [] : WG_PORTS_SECONDARY;
+    const slots = pickStratifiedWgSlots(wgCidrs, WG_PORTS_PRIORITY, secPorts, targetCount, rng);
     if (wgV6Prefixes.length) {
-        const v6Count = Math.min(2, Math.max(1, Math.floor(targetCount / 8)));
+        const v6Count = Math.min(wgV6Prefixes.length, Math.max(1, Math.floor(targetCount / 8)));
         const prioPorts = shuffle(WG_PORTS_PRIORITY.slice(), rng);
         for (let i = 0; i < v6Count; i++) {
             const pfx = wgV6Prefixes[i % wgV6Prefixes.length];
-            const host = `${pfx}:${randInt(0, 0xffff, rng).toString(16)}::${randInt(1, 0xfffe, rng).toString(16)}`;
-            slots.push({ host, port: prioPorts[i % prioPorts.length], tier: 'priority', proto: 'AWG', v6: true, idx: i + 1 });
+            const mid = randInt(0, 0xffff, rng).toString(16);
+            const tail = randInt(1, 0xfffe, rng).toString(16);
+            const host = `${pfx}:${mid}::${tail}`;
+            slots.push({ host, port: prioPorts[i % prioPorts.length], tier: 'priority', proto: 'AWG', v6: true, tail });
         }
     }
     const enc = new TextEncoder();
@@ -1604,7 +1627,7 @@ async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS, w
             ? null
             : computeAwgParams(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(`${wg.privateKey}|${ep.host}:${ep.port}|${awgMode}`))), awgMode);
         const name = ep.v6
-            ? `AWG6-${ep.port}-${ep.idx}`
+            ? `AWG6-${ep.tail}-${ep.port}`
             : `AWG-${ep.host.split('.').slice(-2).join('.')}-${ep.port}`;
         return {
             proto: 'awg', name,
@@ -1614,19 +1637,20 @@ async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS, w
     }));
 }
 
-function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS, masqueV6Ips = [], masqueSnis = MASQUE_SNIS) {
-    // H2 实测在 162.159.198/199 两段避开 .1（使用 .2-.254）连通率显著高于仅固定 .1/.2
+function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS, masqueV6Ips = [], masqueSnis = MASQUE_SNIS, priorityOnly = false) {
+    const secPorts = priorityOnly ? [] : MASQUE_PORTS_SECONDARY;
+    // H2 实测在 162.159.198/199 两段避开 .0/.1/.255（使用 .2-.254）连通率显著高于仅固定 .1/.2
     let slots;
     if (network === 'h2') {
-        slots = pickStratifiedWgSlots(MASQUE_H2_CIDRS, MASQUE_PORTS_PRIORITY, MASQUE_PORTS_SECONDARY, targetCount, rng)
+        slots = pickStratifiedWgSlots(MASQUE_H2_CIDRS, MASQUE_PORTS_PRIORITY, secPorts, targetCount, rng)
             .map((ep) => {
                 const parts = ep.host.split('.');
                 const last = parseInt(parts[3], 10);
-                const safeLast = last <= 1 ? randInt(2, 254, rng) : last;
+                const safeLast = (last <= 1 || last >= 255) ? randInt(2, 254, rng) : last;
                 return { ...ep, host: `${parts[0]}.${parts[1]}.${parts[2]}.${safeLast}`, proto: 'MASQUE' };
             });
     } else {
-        slots = pickStratifiedMasqueSlots(masqueIps, MASQUE_PORTS_PRIORITY, MASQUE_PORTS_SECONDARY, targetCount, rng);
+        slots = pickStratifiedMasqueSlots(masqueIps, MASQUE_PORTS_PRIORITY, secPorts, targetCount, rng);
     }
     if (masqueV6Ips.length) {
         const v6Count = Math.min(masqueV6Ips.length, Math.max(1, Math.floor(targetCount / 4)));
@@ -1708,18 +1732,23 @@ function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
     const h3Nodes = warpNodes.filter((n) => n.proto === 'h3');
     const h2Nodes = warpNodes.filter((n) => n.proto === 'h2');
     const awgNames = awgNodes.map((n) => n.name);
-    const mqNames = [...h3Nodes, ...h2Nodes].map((n) => n.name);
+    const h3Names = h3Nodes.map((n) => n.name);
+    const h2Names = h2Nodes.map((n) => n.name);
+    const mqNames = [...h3Names, ...h2Names];
     // 故障转移与全部自动优先交错三协议，避免 UDP 被封锁时顺序耗尽所有 WG 节点才切到 TCP H2:443
     const balancedNames = interleaveProtocolNodes(awgNodes, h3Nodes, h2Nodes).map((n) => n.name);
 
     const proxyLines = [];
     for (const n of warpNodes) {
         if (n.proto === 'awg') {
+            const wgAllowed = enableIpv6 ? `['0.0.0.0/0', '::/0']` : `['0.0.0.0/0']`;
             proxyLines.push(
                 `  - name: ${yq(n.name)}`, `    type: wireguard`, `    server: ${yq(n.server)}`, `    port: ${n.port}`,
-                `    ip: ${yq(n.ipv4)}`, `    ipv6: ${yq(n.ipv6)}`, `    public-key: ${yq(n.peerPublicKey)}`,
+                `    ip: ${yq(n.ipv4)}`,
+                ...(enableIpv6 && n.ipv6 ? [`    ipv6: ${yq(n.ipv6)}`] : []),
+                `    public-key: ${yq(n.peerPublicKey)}`,
                 `    private-key: ${yq(n.privateKey)}`, `    reserved: [${n.reserved.join(', ')}]`,
-                `    allowed-ips: ['0.0.0.0/0', '::/0']`, `    udp: true`, `    mtu: 1280`,
+                `    allowed-ips: ${wgAllowed}`, `    udp: true`, `    mtu: 1280`,
                 `    persistent-keepalive: 25`,
                 `    ip-stack:`, `      mode: auto`, `      congestion-controller: bbr`,
                 `    remote-dns-resolve: true`, `    dns: [1.1.1.1, 8.8.8.8]`,
@@ -1757,7 +1786,9 @@ function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
     const groups = [];
     const mainRefs = ['⚡ 全部自动'];
     if (awgNames.length) mainRefs.push('⚡ AWG自动');
-    if (mqNames.length) mainRefs.push('⚡ MASQUE自动');
+    if (h3Names.length) mainRefs.push('⚡ H3自动');
+    if (h2Names.length) mainRefs.push('⚡ H2自动');
+    if (h3Names.length && h2Names.length) mainRefs.push('⚡ MASQUE自动');
     mainRefs.push('🛟 故障转移');
 
     groups.push(`  - name: "🚀 节点选择"`, `    type: select`, `    proxies:`, ...[...mainRefs, ...balancedNames].map((x) => `      - ${yq(x)}`));
@@ -1765,7 +1796,13 @@ function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
     if (awgNames.length) {
         groups.push(`  - name: "⚡ AWG自动"`, `    type: url-test`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 300`, `    timeout: 3500`, `    max-failed-times: 3`, `    tolerance: 80`, `    lazy: true`, `    proxies:`, ...awgNames.map((x) => `      - ${yq(x)}`));
     }
-    if (mqNames.length) {
+    if (h3Names.length) {
+        groups.push(`  - name: "⚡ H3自动"`, `    type: url-test`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 300`, `    timeout: 3500`, `    max-failed-times: 3`, `    tolerance: 80`, `    lazy: true`, `    proxies:`, ...h3Names.map((x) => `      - ${yq(x)}`));
+    }
+    if (h2Names.length) {
+        groups.push(`  - name: "⚡ H2自动"`, `    type: url-test`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 300`, `    timeout: 3500`, `    max-failed-times: 3`, `    tolerance: 80`, `    lazy: true`, `    proxies:`, ...h2Names.map((x) => `      - ${yq(x)}`));
+    }
+    if (h3Names.length && h2Names.length) {
         groups.push(`  - name: "⚡ MASQUE自动"`, `    type: url-test`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 300`, `    timeout: 3500`, `    max-failed-times: 3`, `    tolerance: 80`, `    lazy: true`, `    proxies:`, ...mqNames.map((x) => `      - ${yq(x)}`));
     }
     groups.push(`  - name: "🛟 故障转移"`, `    type: fallback`, `    url: ${yq(probeUrl)}`, `    expected-status: 204`, `    interval: 180`, `    timeout: 3500`, `    max-failed-times: 3`, `    lazy: true`, `    proxies:`, ...balancedNames.map((x) => `      - ${yq(x)}`));
