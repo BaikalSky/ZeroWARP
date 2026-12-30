@@ -1,5 +1,5 @@
 /**
- * ZeroWARP v1.7.5 — Hardened Unified Core & Arcade Edition
+ * ZeroWARP v1.7.6 — Hardened Unified Core & Arcade Edition
  * (Public Arcade `/` · Hidden Admin `/admin` · Default AdBlock · Full-Port Stratified · Cron + Email Ops)
  *
  * 必需绑定：
@@ -18,7 +18,7 @@
  */
 
 const APP_NAME = 'ZeroWARP';
-const APP_VERSION = '1.7.5';
+const APP_VERSION = '1.7.6';
 const DEFAULT_ADMIN_PATH = '/admin';
 
 const REG_ENDPOINTS = [
@@ -1134,8 +1134,24 @@ function isValidWgCred(c) {
     return Boolean(c && isValidB64(c.privateKey) && isValidB64(c.peerPublicKey) && typeof c.ipv4 === 'string' && c.ipv4.includes('.'));
 }
 
+function isValidDerSequence(keyB64) {
+    const clean = normalizePemKey(keyB64);
+    if (clean.length < 32) return false;
+    try {
+        const raw = b64ToBytes(clean);
+        if (raw.length < 24 || raw[0] !== 0x30) return false;
+        const outer = derReadTlv(raw, 0);
+        return outer.tag === 0x30 && outer.end <= raw.length;
+    } catch { return false; }
+}
+
 function isValidMasqueCred(c) {
-    return Boolean(c && typeof c.privateKey === 'string' && normalizePemKey(c.privateKey).length > 32 && typeof c.peerPublicKey === 'string' && normalizePemKey(c.peerPublicKey).length > 32 && typeof c.ipv4 === 'string' && c.ipv4.includes('.'));
+    return Boolean(
+        c &&
+        typeof c.privateKey === 'string' && isValidDerSequence(c.privateKey) &&
+        typeof c.peerPublicKey === 'string' && isValidDerSequence(c.peerPublicKey) &&
+        typeof c.ipv4 === 'string' && c.ipv4.includes('.')
+    );
 }
 
 function isValidB64(s) {
@@ -1314,10 +1330,19 @@ async function handleRegister(env, type, opts = {}) {
     } catch (err) {
         const cd = await recordRegFailure(env, err);
         const rateLimited = isRateLimitError(err);
-        logEvent('error', 'reg_failed', { reqId, type, rateLimited, retryAfterSec: cd.retryAfterSec, error: String(err?.message || err) });
+        const hasPartial = Object.keys(result).length > 0;
+        logEvent('error', 'reg_failed', { reqId, type, partial: hasPartial, rateLimited, retryAfterSec: cd.retryAfterSec, error: String(err?.message || err) });
+        const errMsg = rateLimited ? '上游注册接口限流，已进入冷却退避' : 'WARP 注册失败，已进入冷却退避';
+        if (hasPartial) {
+            return jsonResp(
+                { ok: true, partial: true, result, error: errMsg, retryAfterSec: cd.retryAfterSec, cooldown: true, reqId },
+                200,
+                { 'retry-after': String(cd.retryAfterSec), 'x-request-id': reqId }
+            );
+        }
         return jsonResp(
             {
-                error: rateLimited ? '上游注册接口限流，已进入冷却退避' : 'WARP 注册失败，已进入冷却退避',
+                error: errMsg,
                 retryAfterSec: cd.retryAfterSec,
                 cooldown: true,
                 reqId,
@@ -1677,7 +1702,8 @@ function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS,
     }
     if (masqueV6Ips.length) {
         const v6Count = Math.min(masqueV6Ips.length, Math.max(1, Math.floor(targetCount / 4)));
-        const prioPorts = [MASQUE_PORTS_PRIORITY[0]].concat(shuffle(MASQUE_PORTS_PRIORITY.slice(1), rng));
+        const v6BasePorts = network === 'h2' ? MASQUE_H2_PORTS_PRIORITY : MASQUE_PORTS_PRIORITY;
+        const prioPorts = [v6BasePorts[0]].concat(shuffle(v6BasePorts.slice(1), rng));
         for (let i = 0; i < v6Count; i++) {
             const host = masqueV6Ips[i];
             slots.push({ host, port: prioPorts[i % prioPorts.length], tier: 'priority', proto: 'MASQUE', v6: true, idx: i + 1 });
@@ -3081,7 +3107,12 @@ async function reg(type){
   var map = { all: 'btnRegAll', wg: 'btnRegWg', masque: 'btnRegMq' }; var btn = $(map[type]);
   ['btnRegAll','btnRegWg','btnRegMq'].forEach(function(id){ if(id !== map[type]) $(id).disabled = true; });
   setBusy(btn, true, '注册中...');
-  try { await api('/api/register', { method: 'POST', body: JSON.stringify({ type: type }) }); toast('注册完成并已写入 KV', 'ok'); await loadStatus(); }
+  try {
+    var d = await api('/api/register', { method: 'POST', body: JSON.stringify({ type: type }) });
+    if (d.partial) toast('部分成功（已保留已完成凭证）：' + (d.error || '另一项失败'), 'err');
+    else toast('注册完成并已写入 KV', 'ok');
+    await loadStatus();
+  }
   catch (e) { toast(e.message, 'err'); } finally { setBusy(btn, false); ['btnRegAll','btnRegWg','btnRegMq'].forEach(function(id){ $(id).disabled = false; }); }
 }
 async function rotateSeed(){

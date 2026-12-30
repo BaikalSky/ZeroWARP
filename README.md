@@ -4,7 +4,7 @@
 
 单文件、零外部依赖的 Cloudflare WARP (AmneziaWG / MASQUE) → **mihomo** IPv4/IPv6 双栈直连订阅引擎，融合前台 **PacketPulse · 路由脉冲** 街机小游戏与隐藏后台管理中心。
 
-> **ZeroWARP v1.7.5** — 零外部依赖 · 零 DNS 泄漏 · 双栈直连 · 自动优选 · 无人值守运维
+> **ZeroWARP v1.7.6** — 零外部依赖 · 零 DNS 泄漏 · 双栈直连 · 自动优选 · 无人值守运维
 
 ## 架构与路由
 

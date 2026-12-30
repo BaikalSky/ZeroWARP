@@ -112,7 +112,7 @@ jobs:
           const hJson = await hRes.json();
           assert.equal(hJson.ok, true);
           assert.equal(hJson.app, 'ZeroWARP');
-          assert.equal(hJson.version, '1.7.5');
+          assert.equal(hJson.version, '1.7.6');
           assert.equal(hJson.wgReady, true);
           assert.equal(hJson.masqueReady, true);
           assert.equal(hJson.regCoolingDown, false);
@@ -130,14 +130,29 @@ jobs:
           assert.ok(subCnYaml.includes('network: quic'));
           assert.ok(subCnYaml.includes('network: h2'));
           assert.ok(subCnYaml.includes('uri: "https://cloudflareaccess.com"'));
-          const h2Sub = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&proto=h2&max=4`), env, ctx)).text();
+          const h2Sub = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&proto=h2&ipv6=1`), env, ctx)).text();
           assert.ok(!h2Sub.includes('sni: "consumer-masque.cloudflareclient.com"'));
           assert.ok(!h2Sub.includes('temu.com'));
+          assert.ok(h2Sub.includes('MASQUE_H2_V6-'));
           assert.ok(!h2Sub.includes('port: 4443'));
           assert.ok(!h2Sub.includes('port: 4500'));
           assert.ok(!h2Sub.includes('port: 500'));
           assert.ok(!h2Sub.includes('port: 1701'));
           assert.ok(!h2Sub.includes('port: 8095'));
+
+          // 校验损坏的 MASQUE peerPublicKey（非 DER SEQUENCE）不会被 /health 识别为就绪
+          const badMqStore = new Map(store);
+          badMqStore.set('warp:masque:v2', JSON.stringify({ deviceId: 'bad-mq', privateKey: mqPriv, peerPublicKey: 'A'.repeat(64), ipv4: '172.16.0.2', ipv6: '2606:4700:110::2' }));
+          const badMqEnv = {
+            ...env,
+            KV: {
+              async get(k, type) { const v = badMqStore.get(k) ?? null; return v && type === 'json' ? JSON.parse(v) : v; },
+              async put(k, v) { badMqStore.set(k, v); },
+              async delete(k) { badMqStore.delete(k); },
+            },
+          };
+          const badMqHealth = await (await worker.fetch(new Request('https://ci.example.com/health'), badMqEnv, ctx)).json();
+          assert.equal(badMqHealth.masqueReady, false);
           assert.ok(subCnYaml.includes('ip: "172.16.0.2"'));
           assert.ok(!subCnYaml.includes('ip: "172.16.0.2/32"'));
           assert.ok(subCnYaml.includes('handshake-timeout: 5'));
