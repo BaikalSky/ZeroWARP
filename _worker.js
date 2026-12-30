@@ -1,5 +1,5 @@
 /**
- * ZeroWARP v1.7.0 — Hardened Unified Core & Arcade Edition
+ * ZeroWARP v1.7.1 — Hardened Unified Core & Arcade Edition
  * (Public Arcade `/` · Hidden Admin `/admin` · Default AdBlock · Full-Port Stratified · Cron + Email Ops)
  *
  * 必需绑定：
@@ -18,7 +18,7 @@
  */
 
 const APP_NAME = 'ZeroWARP';
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.7.1';
 const DEFAULT_ADMIN_PATH = '/admin';
 
 const REG_ENDPOINTS = [
@@ -43,6 +43,13 @@ const MASQUE_PORTS_PRIORITY = [443, 8443, 4443, 4500];
 const MASQUE_PORTS_SECONDARY = [500, 1701, 8095];
 const MASQUE_URI = 'https://cloudflareaccess.com';
 const MASQUE_SNIS = ['consumer-masque.cloudflareclient.com'];
+// 实测 162.159.198.2:443 使用 consumer-masque.cloudflareclient.com 无法协商 ALPN h2；
+// H2 改用可正常协商 TLSv1.3 + ALPN: h2 的 Cloudflare 托管域名池
+const MASQUE_H2_SNIS = [
+    'www.temu.com', 'm.temu.com', 'app.temu.com', 'share.temu.com',
+    'us.temu.com', 'uk.temu.com', 'eu.temu.com', 'de.temu.com',
+    'fr.temu.com', 'jp.temu.com', 'sg.temu.com', 'www.cloudflare.com',
+];
 
 const KV_KEYS = {
     WG: 'warp:wg:v2',
@@ -1521,7 +1528,7 @@ async function handleSub(request, env, url, ctx) {
             adBlock ? '1' : '0', enableIpv6 ? '1' : '0',
             maxNodes, probeUrl, settings.wgCount, settings.masqueCount,
             WG_CIDRS.join(','), wgV6Prefixes.join(','),
-            MASQUE_IPS.join(','), masqueV6Ips.join(','), MASQUE_SNIS.join(','),
+            MASQUE_IPS.join(','), masqueV6Ips.join(','), MASQUE_SNIS.join(','), MASQUE_H2_SNIS.join(','),
         ].join('|');
         const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(etagInput));
         etag = `"zw-${bytesToHex(new Uint8Array(hashBuf).slice(0, 12))}"`;
@@ -1630,6 +1637,7 @@ function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS,
         }
     }
     const prefix = network === 'h2' ? 'MASQUE_H2' : 'MASQUE_H3';
+    const sniPool = network === 'h2' ? MASQUE_H2_SNIS : masqueSnis;
     const mqPriv = ensureSec1P256(mq.privateKey);
     const mqPub = normalizePemKey(mq.peerPublicKey);
     return slots.map((ep) => ({
@@ -1638,7 +1646,7 @@ function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS,
             ? `${prefix}_V6-${ep.host.split(':').pop() || ep.idx}-${ep.port}`
             : `${prefix}-${ep.host.split('.').slice(-2).join('.')}-${ep.port}`,
         server: ep.host, port: ep.port, privateKey: mqPriv, peerPublicKey: mqPub,
-        ipv4: mq.ipv4, ipv6: mq.ipv6, uri: MASQUE_URI, sni: masqueSnis[randInt(0, masqueSnis.length - 1, rng)], network,
+        ipv4: mq.ipv4, ipv6: mq.ipv6, uri: MASQUE_URI, sni: sniPool[randInt(0, sniPool.length - 1, rng)], network,
     }));
 }
 
