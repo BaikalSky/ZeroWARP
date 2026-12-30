@@ -1,5 +1,5 @@
 /**
- * ZeroWARP v1.7.1 — Hardened Unified Core & Arcade Edition
+ * ZeroWARP v1.7.2 — Hardened Unified Core & Arcade Edition
  * (Public Arcade `/` · Hidden Admin `/admin` · Default AdBlock · Full-Port Stratified · Cron + Email Ops)
  *
  * 必需绑定：
@@ -18,7 +18,7 @@
  */
 
 const APP_NAME = 'ZeroWARP';
-const APP_VERSION = '1.7.1';
+const APP_VERSION = '1.7.2';
 const DEFAULT_ADMIN_PATH = '/admin';
 
 const REG_ENDPOINTS = [
@@ -44,11 +44,11 @@ const MASQUE_PORTS_SECONDARY = [500, 1701, 8095];
 const MASQUE_URI = 'https://cloudflareaccess.com';
 const MASQUE_SNIS = ['consumer-masque.cloudflareclient.com'];
 // 实测 162.159.198.2:443 使用 consumer-masque.cloudflareclient.com 无法协商 ALPN h2；
-// H2 改用可正常协商 TLSv1.3 + ALPN: h2 的 Cloudflare 托管域名池
+// H2 改用实测支持 TLSv1.3 + ALPN: h2 的 Cloudflare 自有域名池（不依赖第三方站点域名）
 const MASQUE_H2_SNIS = [
-    'www.temu.com', 'm.temu.com', 'app.temu.com', 'share.temu.com',
-    'us.temu.com', 'uk.temu.com', 'eu.temu.com', 'de.temu.com',
-    'fr.temu.com', 'jp.temu.com', 'sg.temu.com', 'www.cloudflare.com',
+    'cloudflareaccess.com', 'www.cloudflare.com', 'cloudflare.com',
+    'one.one.one.one', 'radar.cloudflare.com', 'developers.cloudflare.com',
+    'blog.cloudflare.com', 'workers.dev', 'pages.dev',
 ];
 
 const KV_KEYS = {
