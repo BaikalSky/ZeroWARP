@@ -128,6 +128,11 @@ jobs:
           assert.ok(subCnYaml.includes('GEOSITE,category-ads-all,🛡️ 广告拦截'));
           assert.ok(subCnYaml.includes('max-failed-times: 3'));
           assert.ok(subCnYaml.includes('network: quic'));
+          assert.ok(subCnYaml.includes('network: h2'));
+          assert.ok(subCnYaml.includes('uri: "https://cloudflareaccess.com"'));
+          assert.ok(subCnYaml.includes('ip: "172.16.0.2"'));
+          assert.ok(!subCnYaml.includes('ip: "172.16.0.2/32"'));
+          assert.ok(subCnYaml.includes('handshake-timeout: 5'));
           assert.ok(subCnYaml.includes('respect-rules: true'));
           assert.ok(subCnYaml.includes('https://1.1.1.1/dns-query'));
           assert.ok(subCnYaml.includes('2606:4700:100:'));
@@ -136,6 +141,7 @@ jobs:
           const subV4Only = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&ipv6=0`), env, ctx)).text();
           assert.ok(!subV4Only.includes('server: "2606:4700:100:'));
           assert.ok(!subV4Only.includes('server: "2606:4700:103::'));
+          assert.ok(!subV4Only.includes('server: "2606:4700:104::'));
 
           const res304 = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}`, { headers: { 'If-None-Match': etag } }), env, ctx);
           assert.equal(res304.status, 304);

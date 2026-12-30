@@ -37,9 +37,11 @@ const WG_PORTS_PRIORITY = [2408, 4500];
 const WG_PORTS_SECONDARY = [500, 1701];
 
 const MASQUE_IPS = ['162.159.198.1', '162.159.198.2', '162.159.199.1', '162.159.199.2'];
-const MASQUE_V6_IPS = ['2606:4700:103::1', '2606:4700:103::2'];
+const MASQUE_H2_CIDRS = ['162.159.198', '162.159.199'];
+const MASQUE_V6_IPS = ['2606:4700:103::1', '2606:4700:103::2', '2606:4700:104::1', '2606:4700:104::2'];
 const MASQUE_PORTS_PRIORITY = [443, 8443, 4443, 4500];
 const MASQUE_PORTS_SECONDARY = [500, 1701, 8095];
+const MASQUE_URI = 'https://cloudflareaccess.com';
 const MASQUE_SNIS = ['consumer-masque.cloudflareclient.com'];
 
 const KV_KEYS = {
@@ -1606,7 +1608,19 @@ async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS, w
 }
 
 function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS, masqueV6Ips = [], masqueSnis = MASQUE_SNIS) {
-    const slots = pickStratifiedMasqueSlots(masqueIps, MASQUE_PORTS_PRIORITY, MASQUE_PORTS_SECONDARY, targetCount, rng);
+    // H2 实测在 162.159.198/199 两段避开 .1（使用 .2-.254）连通率显著高于仅固定 .1/.2
+    let slots;
+    if (network === 'h2') {
+        slots = pickStratifiedWgSlots(MASQUE_H2_CIDRS, MASQUE_PORTS_PRIORITY, MASQUE_PORTS_SECONDARY, targetCount, rng)
+            .map((ep) => {
+                const parts = ep.host.split('.');
+                const last = parseInt(parts[3], 10);
+                const safeLast = last <= 1 ? randInt(2, 254, rng) : last;
+                return { ...ep, host: `${parts[0]}.${parts[1]}.${parts[2]}.${safeLast}`, proto: 'MASQUE' };
+            });
+    } else {
+        slots = pickStratifiedMasqueSlots(masqueIps, MASQUE_PORTS_PRIORITY, MASQUE_PORTS_SECONDARY, targetCount, rng);
+    }
     if (masqueV6Ips.length) {
         const v6Count = Math.min(masqueV6Ips.length, Math.max(1, Math.floor(targetCount / 4)));
         const prioPorts = [MASQUE_PORTS_PRIORITY[0]].concat(shuffle(MASQUE_PORTS_PRIORITY.slice(1), rng));
@@ -1624,7 +1638,7 @@ function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS,
             ? `${prefix}_V6-${ep.host.split(':').pop() || ep.idx}-${ep.port}`
             : `${prefix}-${ep.host.split('.').slice(-2).join('.')}-${ep.port}`,
         server: ep.host, port: ep.port, privateKey: mqPriv, peerPublicKey: mqPub,
-        ipv4: mq.ipv4, ipv6: mq.ipv6, sni: masqueSnis[randInt(0, masqueSnis.length - 1, rng)], network,
+        ipv4: mq.ipv4, ipv6: mq.ipv6, uri: MASQUE_URI, sni: masqueSnis[randInt(0, masqueSnis.length - 1, rng)], network,
     }));
 }
 
@@ -1709,14 +1723,21 @@ function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
                 );
             }
         } else {
+            const bareV4 = String(n.ipv4 || '172.16.0.2').split('/')[0].trim() || '172.16.0.2';
+            const bareV6 = enableIpv6 && n.ipv6 ? String(n.ipv6).split('/')[0].trim() : '';
             proxyLines.push(
                 `  - name: ${yq(n.name)}`, `    type: masque`, `    server: ${yq(n.server)}`, `    port: ${n.port}`,
+                `    network: ${n.network === 'h3' ? 'quic' : n.network}`,
+                `    uri: ${yq(n.uri || MASQUE_URI)}`,
+                `    sni: ${yq(n.sni)}`,
                 `    private-key: ${yq(n.privateKey)}`, `    public-key: ${yq(n.peerPublicKey)}`,
-                `    ip: ${yq(`${n.ipv4}/32`)}`, `    ipv6: ${yq(`${n.ipv6}/128`)}`, `    mtu: 1280`, `    udp: true`,
-                `    sni: ${yq(n.sni)}`, `    network: ${n.network === 'h3' ? 'quic' : n.network}`,
-                `    handshake-timeout: 10`,
-                `    ip-stack:`, `      mode: auto`, `      congestion-controller: bbr`,
-                ...(n.network === 'h3' ? [`    congestion-controller: bbr`, `    bbr-profile: standard`] : []),
+                `    ip: ${yq(bareV4)}`,
+                ...(bareV6 ? [`    ipv6: ${yq(bareV6)}`] : []),
+                `    congestion-controller: bbr`,
+                ...(n.network === 'h3' ? [`    bbr-profile: standard`] : []),
+                `    ip-stack:`, `      mode: auto`,
+                `    handshake-timeout: 5`,
+                `    mtu: 1280`, `    udp: true`,
                 `    remote-dns-resolve: true`, `    dns: [1.1.1.1, 8.8.8.8]`,
             );
         }
