@@ -1,5 +1,5 @@
 /**
- * ZeroWARP v1.7.3 — Hardened Unified Core & Arcade Edition
+ * ZeroWARP v1.7.4 — Hardened Unified Core & Arcade Edition
  * (Public Arcade `/` · Hidden Admin `/admin` · Default AdBlock · Full-Port Stratified · Cron + Email Ops)
  *
  * 必需绑定：
@@ -18,7 +18,7 @@
  */
 
 const APP_NAME = 'ZeroWARP';
-const APP_VERSION = '1.7.3';
+const APP_VERSION = '1.7.4';
 const DEFAULT_ADMIN_PATH = '/admin';
 
 const REG_ENDPOINTS = [
@@ -41,6 +41,8 @@ const MASQUE_H2_CIDRS = ['162.159.198', '162.159.199'];
 const MASQUE_V6_IPS = ['2606:4700:103::1', '2606:4700:103::2', '2606:4700:104::1', '2606:4700:104::2'];
 const MASQUE_PORTS_PRIORITY = [443, 8443, 4443, 4500];
 const MASQUE_PORTS_SECONDARY = [500, 1701, 8095];
+// 实测 TCP TLS + ALPN h2 仅 443 / 8443 可协商成功；其余端口为 UDP/QUIC 或不可达
+const MASQUE_H2_PORTS_PRIORITY = [443, 8443];
 const MASQUE_URI = 'https://cloudflareaccess.com';
 const MASQUE_SNIS = ['consumer-masque.cloudflareclient.com'];
 // 实测 162.159.198.2:443 使用 consumer-masque.cloudflareclient.com 无法协商 ALPN h2；
@@ -1549,6 +1551,7 @@ async function handleSub(request, env, url, ctx) {
             maxNodes, probeUrl, settings.wgCount, settings.masqueCount,
             WG_CIDRS.join(','), wgV6Prefixes.join(','),
             MASQUE_IPS.join(','), masqueV6Ips.join(','), MASQUE_SNIS.join(','), MASQUE_H2_SNIS.join(','),
+            MASQUE_H2_PORTS_PRIORITY.join(','),
         ].join('|');
         const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(etagInput));
         etag = `"zw-${bytesToHex(new Uint8Array(hashBuf).slice(0, 12))}"`;
@@ -1639,10 +1642,10 @@ async function buildWgNodes(wg, targetCount, rng, awgMode, wgCidrs = WG_CIDRS, w
 
 function buildMasqueNodes(mq, network, targetCount, rng, masqueIps = MASQUE_IPS, masqueV6Ips = [], masqueSnis = MASQUE_SNIS, priorityOnly = false) {
     const secPorts = priorityOnly ? [] : MASQUE_PORTS_SECONDARY;
-    // H2 实测在 162.159.198/199 两段避开 .0/.1/.255（使用 .2-.254）连通率显著高于仅固定 .1/.2
+    // H2 实测仅 443/8443 支持 TCP TLS + ALPN h2，且 162.159.198/199 两段避开 .0/.1/.255（使用 .2-.254）
     let slots;
     if (network === 'h2') {
-        slots = pickStratifiedWgSlots(MASQUE_H2_CIDRS, MASQUE_PORTS_PRIORITY, secPorts, targetCount, rng)
+        slots = pickStratifiedWgSlots(MASQUE_H2_CIDRS, MASQUE_H2_PORTS_PRIORITY, [], targetCount, rng)
             .map((ep) => {
                 const parts = ep.host.split('.');
                 const last = parseInt(parts[3], 10);

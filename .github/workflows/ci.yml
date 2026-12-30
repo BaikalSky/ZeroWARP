@@ -112,7 +112,7 @@ jobs:
           const hJson = await hRes.json();
           assert.equal(hJson.ok, true);
           assert.equal(hJson.app, 'ZeroWARP');
-          assert.equal(hJson.version, '1.7.3');
+          assert.equal(hJson.version, '1.7.4');
           assert.equal(hJson.wgReady, true);
           assert.equal(hJson.masqueReady, true);
           assert.equal(hJson.regCoolingDown, false);
@@ -133,6 +133,11 @@ jobs:
           const h2Sub = await (await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&proto=h2&max=4`), env, ctx)).text();
           assert.ok(!h2Sub.includes('sni: "consumer-masque.cloudflareclient.com"'));
           assert.ok(!h2Sub.includes('temu.com'));
+          assert.ok(!h2Sub.includes('port: 4443'));
+          assert.ok(!h2Sub.includes('port: 4500'));
+          assert.ok(!h2Sub.includes('port: 500'));
+          assert.ok(!h2Sub.includes('port: 1701'));
+          assert.ok(!h2Sub.includes('port: 8095'));
           assert.ok(subCnYaml.includes('ip: "172.16.0.2"'));
           assert.ok(!subCnYaml.includes('ip: "172.16.0.2/32"'));
           assert.ok(subCnYaml.includes('handshake-timeout: 5'));
