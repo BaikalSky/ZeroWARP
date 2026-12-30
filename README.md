@@ -4,7 +4,7 @@
 
 单文件、零外部依赖的 Cloudflare WARP (AmneziaWG / MASQUE) → **mihomo** IPv4/IPv6 双栈直连订阅引擎，融合前台 **PacketPulse · 路由脉冲** 街机小游戏与隐藏后台管理中心。
 
-> **ZeroWARP v1.7.4** — 零外部依赖 · 零 DNS 泄漏 · 双栈直连 · 自动优选 · 无人值守运维
+> **ZeroWARP v1.7.5** — 零外部依赖 · 零 DNS 泄漏 · 双栈直连 · 自动优选 · 无人值守运维
 
 ## 架构与路由
 
@@ -58,6 +58,7 @@
 
 | 参数 | 说明 |
 | :--- | :--- |
+| `&format=sr\|wg\|uri` | 导出格式：`sr`（Shadowrocket Base64，`wireguard://` + `masque://`）、`wg`（纯 WireGuard Base64，适配 v2rayN 等）、`uri`（明文 URI 列表）；不传默认 mihomo YAML |
 | `&ads=0\|1` | 临时开关 `🛡️ 广告拦截` 策略组 |
 | `&proto=awg,h2,h3` | 临时筛选启用协议 |
 | `&awg=balanced\|strong\|off` | 临时切换 WG 混淆档位 |

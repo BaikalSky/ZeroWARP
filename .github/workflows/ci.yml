@@ -112,7 +112,7 @@ jobs:
           const hJson = await hRes.json();
           assert.equal(hJson.ok, true);
           assert.equal(hJson.app, 'ZeroWARP');
-          assert.equal(hJson.version, '1.7.4');
+          assert.equal(hJson.version, '1.7.5');
           assert.equal(hJson.wgReady, true);
           assert.equal(hJson.masqueReady, true);
           assert.equal(hJson.regCoolingDown, false);
@@ -268,6 +268,27 @@ jobs:
           assert.ok(fbFirst3.includes('AWG'), 'fallback top-3 missing AWG');
           assert.ok(fbFirst3.includes('MASQUE_H3'), 'fallback top-3 missing MASQUE_H3');
           assert.ok(fbFirst3.includes('MASQUE_H2'), 'fallback top-3 missing MASQUE_H2');
+
+          // 5f. Shadowrocket / WireGuard / 明文 URI 导出格式校验
+          const srRes = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&format=sr&max=12`), env, ctx);
+          assert.equal(srRes.status, 200);
+          assert.notEqual(srRes.headers.get('etag'), etag);
+          const srDecoded = Buffer.from(await srRes.text(), 'base64').toString('utf8');
+          const srLines = srDecoded.trim().split('\n');
+          assert.ok(srLines.some((l) => l.startsWith('wireguard://')), 'sr missing wireguard://');
+          assert.ok(srLines.some((l) => l.startsWith('masque://') && l.includes('&h2=1#')), 'sr missing H2 masque:// with h2=1');
+          assert.ok(srLines.some((l) => l.startsWith('masque://') && !l.includes('&h2=1#')), 'sr missing H3 masque:// without h2=1');
+
+          const wgOnlyRes = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&format=wg&max=6`), env, ctx);
+          assert.equal(wgOnlyRes.status, 200);
+          const wgOnlyText = Buffer.from(await wgOnlyRes.text(), 'base64').toString('utf8');
+          assert.ok(wgOnlyText.includes('wireguard://'), 'wg missing wireguard://');
+          assert.ok(!wgOnlyText.includes('masque://'), 'wg should not contain masque://');
+
+          const uriRes = await worker.fetch(new Request(`https://ci.example.com/sub?token=${token}&format=uri&max=6`), env, ctx);
+          assert.equal(uriRes.status, 200);
+          const uriText = await uriRes.text();
+          assert.ok(uriText.includes('wireguard://') && uriText.includes('masque://'), 'uri should return plain URI lines');
 
           // 6. 渲染默认 cn + adBlock 与 3 种 minimal YAML 供 mihomo -t 真机校验
           for (const [name, qs] of [['cn', ''], ['balanced', '&rules=minimal'], ['off', '&rules=minimal&awg=off'], ['strong', '&rules=minimal&awg=strong']]) {

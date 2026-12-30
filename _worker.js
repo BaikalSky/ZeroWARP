@@ -1,5 +1,5 @@
 /**
- * ZeroWARP v1.7.4 — Hardened Unified Core & Arcade Edition
+ * ZeroWARP v1.7.5 — Hardened Unified Core & Arcade Edition
  * (Public Arcade `/` · Hidden Admin `/admin` · Default AdBlock · Full-Port Stratified · Cron + Email Ops)
  *
  * 必需绑定：
@@ -18,7 +18,7 @@
  */
 
 const APP_NAME = 'ZeroWARP';
-const APP_VERSION = '1.7.4';
+const APP_VERSION = '1.7.5';
 const DEFAULT_ADMIN_PATH = '/admin';
 
 const REG_ENDPOINTS = [
@@ -963,7 +963,13 @@ async function handleStatus(env, url, adminPath) {
             lastBackupAt: lastBackup?.time || null,
         },
         subToken,
-        urls: { default: baseSub, minimal: `${baseSub}&rules=minimal` },
+        urls: {
+            default: baseSub,
+            minimal: `${baseSub}&rules=minimal`,
+            sr: `${baseSub}&format=sr`,
+            wg: `${baseSub}&format=wg`,
+            uri: `${baseSub}&format=uri`,
+        },
     });
 }
 
@@ -1516,8 +1522,13 @@ async function handleSub(request, env, url, ctx) {
     if (!wgReady && !mqReady) return textResp('Service unavailable', 503);
 
     const forceRefresh = url.searchParams.get('refresh') === '1';
+    const subFormat = normalizeSubFormat(url.searchParams.get('format'));
     const protoParam = url.searchParams.get('proto');
     const allowedProtos = new Set(protoParam ? protoParam.toLowerCase().split(',').map((s) => s.trim()).filter((s) => VALID_PROTOS.includes(s)) : settings.protos);
+    if (subFormat === 'wg') {
+        allowedProtos.delete('h2');
+        allowedProtos.delete('h3');
+    }
     const awgParam = (url.searchParams.get('awg') || '').toLowerCase();
     const awgMode = VALID_AWG_MODES.includes(awgParam) ? awgParam : settings.awgMode;
     const rulesParam = url.searchParams.get('rules');
@@ -1542,7 +1553,7 @@ async function handleSub(request, env, url, ctx) {
     let etag = null;
     if (!forceRefresh) {
         const etagInput = [
-            APP_VERSION, effectiveSeed,
+            APP_VERSION, effectiveSeed, subFormat,
             wgReady ? wg.updatedAt || wg.deviceId : '',
             mqReady ? masque.updatedAt || masque.deviceId : '',
             [...allowedProtos].sort().join(','), awgMode, rulesMode,
@@ -1557,12 +1568,19 @@ async function handleSub(request, env, url, ctx) {
         etag = `"zw-${bytesToHex(new Uint8Array(hashBuf).slice(0, 12))}"`;
     }
 
+    const isYaml = subFormat === 'mihomo';
+    const fileMap = {
+        mihomo: `${APP_NAME}.yaml`,
+        sr: `${APP_NAME}-sr.txt`,
+        wg: `${APP_NAME}-wg.txt`,
+        uri: `${APP_NAME}-uri.txt`,
+    };
     const subHeaders = {
-        'content-type': 'text/yaml; charset=utf-8',
+        'content-type': isYaml ? 'text/yaml; charset=utf-8' : 'text/plain; charset=utf-8',
         'cache-control': forceRefresh ? 'no-store' : 'private, no-cache, must-revalidate',
         'profile-title': APP_NAME,
         'profile-update-interval': '6',
-        'content-disposition': `attachment; filename="${APP_NAME}.yaml"`,
+        'content-disposition': `attachment; filename="${fileMap[subFormat]}"`,
         ...(etag ? { etag } : {}),
         ...SEC_HEADERS,
     };
@@ -1584,12 +1602,14 @@ async function handleSub(request, env, url, ctx) {
     const allWarp = dedupeNodes(interleaveProtocolNodes(wgNodes, h3Nodes, h2Nodes)).slice(0, maxNodes);
     if (!allWarp.length) return textResp('No nodes matched current query filters.', 400);
 
-    const yaml = renderMihomoYaml(allWarp, probeUrl, rulesMode, enableIpv6, adBlock);
+    const body = isYaml
+        ? renderMihomoYaml(allWarp, probeUrl, rulesMode, enableIpv6, adBlock)
+        : renderSubscriptionText(allWarp, subFormat, enableIpv6);
     if (etag) {
         if (SUB_CACHE.size >= SUB_CACHE_MAX_ENTRIES) SUB_CACHE.delete(SUB_CACHE.keys().next().value);
-        SUB_CACHE.set(etag, yaml);
+        SUB_CACHE.set(etag, body);
     }
-    return new Response(yaml, { headers: { ...subHeaders, ...(etag ? { 'x-cache': 'MISS' } : {}) } });
+    return new Response(body, { headers: { ...subHeaders, ...(etag ? { 'x-cache': 'MISS' } : {}) } });
 }
 
 async function recordAuditThrottled(env, request, url) {
@@ -1715,6 +1735,66 @@ function dedupeNodes(nodes) {
         out.push(n);
     }
     return out;
+}
+
+function normalizeSubFormat(raw) {
+    const f = String(raw || 'mihomo').trim().toLowerCase();
+    if (f === 'sr' || f === 'shadowrocket') return 'sr';
+    if (f === 'wg' || f === 'wireguard') return 'wg';
+    if (f === 'uri' || f === 'uris') return 'uri';
+    return 'mihomo';
+}
+
+function formatHostPort(server, port) {
+    const h = String(server || '').trim().replace(/^\[|\]$/g, '');
+    return h.includes(':') ? `[${h}]:${port}` : `${h}:${port}`;
+}
+
+function renderSubscriptionText(warpNodes, format, enableIpv6) {
+    const nodes = dedupeNodes(warpNodes);
+    const usedNames = new Set();
+    const uniqueName = (raw) => {
+        const base = String(raw || 'node').trim() || 'node';
+        if (!usedNames.has(base)) { usedNames.add(base); return base; }
+        let i = 2;
+        while (usedNames.has(`${base}-${i}`)) i++;
+        const next = `${base}-${i}`;
+        usedNames.add(next);
+        return next;
+    };
+
+    const lines = [];
+    for (const n of nodes) {
+        const name = uniqueName(n.name);
+        const hostPort = formatHostPort(n.server, n.port);
+        if (n.proto === 'awg') {
+            const bareV4 = String(n.ipv4 || '172.16.0.2').split('/')[0].trim() || '172.16.0.2';
+            const bareV6 = enableIpv6 && n.ipv6 ? String(n.ipv6).split('/')[0].trim() : '';
+            const address = bareV6 ? `${bareV4}/32,${bareV6}/128` : `${bareV4}/32`;
+            const reserved = Array.isArray(n.reserved) && n.reserved.length === 3 ? n.reserved.join(',') : '0,0,0';
+            lines.push(
+                `wireguard://${encodeURIComponent(n.privateKey)}@${hostPort}?publicKey=${encodeURIComponent(n.peerPublicKey)}&address=${encodeURIComponent(address)}&mtu=1280&reserved=${encodeURIComponent(reserved)}&udp=1#${encodeURIComponent(name)}`
+            );
+        } else if (format !== 'wg') {
+            const bareV4 = String(n.ipv4 || '172.16.0.2').split('/')[0].trim() || '172.16.0.2';
+            const q = [
+                `publicKey=${encodeURIComponent(n.peerPublicKey)}`,
+                `privateKey=${encodeURIComponent(n.privateKey)}`,
+                `ip=${encodeURIComponent(bareV4)}`,
+                'mtu=1280',
+                `dns=${encodeURIComponent('1.1.1.1,8.8.8.8')}`,
+                'udp=1',
+                'cc=bbr',
+                `sni=${encodeURIComponent(n.sni)}`,
+                `uri=${encodeURIComponent(n.uri || MASQUE_URI)}`,
+            ];
+            // Shadowrocket: 仅 H2 需要带 h2=1，H3（QUIC）不带
+            if (n.network === 'h2') q.push('h2=1');
+            lines.push(`masque://${hostPort}?${q.join('&')}#${encodeURIComponent(name)}`);
+        }
+    }
+    const plain = lines.join('\n') + '\n';
+    return format === 'uri' ? plain : bytesToB64(new TextEncoder().encode(plain));
 }
 
 function renderMihomoYaml(warpNodes, probeUrl, rulesMode, enableIpv6, adBlock) {
@@ -2790,11 +2870,16 @@ function buildAdminHtml(adminPath) {
         <a id="openClashMeta" class="btn-link sec" href="#">唤起 Clash Meta (安卓)</a>
       </div>
       <div class="field-label">离线极简备用链接 · <code>&amp;rules=minimal</code></div>
-      <div class="input-group" style="margin-bottom:4px">
+      <div class="input-group" style="margin-bottom:10px">
         <input id="subMinimal" type="text" readonly aria-label="极简订阅链接">
         <button id="copyMin" class="sec" onclick="copyUrl('subMinimal','copyMin')">复制备用</button>
       </div>
-      <div class="chips"><span class="chip">&amp;ads=0|1</span><span class="chip">&amp;proto=awg,h3</span><span class="chip">&amp;awg=off|balanced|strong</span><span class="chip">&amp;ipv6=0</span><span class="chip">&amp;refresh=1</span></div>
+      <div class="field-label">Shadowrocket / 通用 URI 订阅 · <code>&amp;format=sr</code>（v2rayN 纯 WG 可换 <code>&amp;format=wg</code>）</div>
+      <div class="input-group" style="margin-bottom:4px">
+        <input id="subSr" type="text" readonly aria-label="Shadowrocket 订阅链接">
+        <button id="copySr" class="sec" onclick="copyUrl('subSr','copySr')">复制 SR</button>
+      </div>
+      <div class="chips"><span class="chip">&amp;format=sr|wg|uri</span><span class="chip">&amp;tier=priority</span><span class="chip">&amp;ads=0|1</span><span class="chip">&amp;proto=awg,h3</span><span class="chip">&amp;awg=off|balanced|strong</span><span class="chip">&amp;ipv6=0</span><span class="chip">&amp;refresh=1</span></div>
     </section>
 
     <section class="card">
@@ -2948,7 +3033,7 @@ async function loadStatus(){
     $('loginView').classList.add('hide'); $('appView').classList.remove('hide');
     renderCred('wgBadge', 'wgMeta', d.wg); renderCred('mqBadge', 'mqMeta', d.masque);
     var mainUrl = d.urls.default;
-    $('subUrl').value = mainUrl; $('subMinimal').value = d.urls.minimal;
+    $('subUrl').value = mainUrl; $('subMinimal').value = d.urls.minimal; $('subSr').value = d.urls.sr;
     $('openClash').href = 'clash://install-config?url=' + encodeURIComponent(mainUrl) + '&name=ZeroWARP';
     $('openClashMeta').href = 'clashmeta://install-config?url=' + encodeURIComponent(mainUrl) + '&name=ZeroWARP';
     var s = d.settings || {}; var ps = Array.isArray(s.protos) ? s.protos : ['awg','h2','h3'];
